@@ -1,0 +1,872 @@
+{
+  "$defs": {},
+  "$id": "https://refbench.local/schemas/track-vector.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Acoustic statistics for one bounce or bus stem.\n\n`dsp_modules` and `extensions` are omitted when empty, so a core v1.0 document stays byte-compatible with the Phase 1 shape.",
+  "properties": {
+    "detail": {
+      "type": "string"
+    },
+    "dsp_modules": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Extension module id to the module's version string.",
+      "type": "object"
+    },
+    "dsp_version": {
+      "const": "1.0.0"
+    },
+    "extensions": {
+      "additionalProperties": true,
+      "description": "Extension-module results keyed by DspModule::id. Unknown keys are ignored by the v1.0 core.",
+      "type": "object"
+    },
+    "fine": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "crest_factor_db": {
+              "additionalProperties": false,
+              "properties": {
+                "max": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "p10": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "p50": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "p90": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "max",
+                "p10",
+                "p50",
+                "p90"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "level_reference": {
+              "type": "string"
+            },
+            "octave_energy_db": {
+              "additionalProperties": false,
+              "properties": {
+                "air_6000_20000": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "max": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "p10": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "p50": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "p90": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "max",
+                    "p10",
+                    "p50",
+                    "p90"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "low_60_150": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "max": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "p10": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "p50": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "p90": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "max",
+                    "p10",
+                    "p50",
+                    "p90"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "low_mid_150_500": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "max": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "p10": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "p50": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "p90": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "max",
+                    "p10",
+                    "p50",
+                    "p90"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "mid_500_2000": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "max": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "p10": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "p50": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "p90": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "max",
+                    "p10",
+                    "p50",
+                    "p90"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "presence_2000_6000": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "max": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "p10": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "p50": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "p90": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "max",
+                    "p10",
+                    "p50",
+                    "p90"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "sub_20_60": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "max": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "p10": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "p50": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "p90": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "max",
+                    "p10",
+                    "p50",
+                    "p90"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "short_term_lufs": {
+              "additionalProperties": false,
+              "properties": {
+                "max": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "p10": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "p50": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "p90": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "max",
+                "p10",
+                "p50",
+                "p90"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "time_hop_s": {
+              "format": "double",
+              "type": "number"
+            },
+            "time_window_s": {
+              "format": "double",
+              "type": "number"
+            },
+            "twelfth_octave_db": {
+              "items": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "type": "array"
+            },
+            "twelfth_octave_hz": {
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "level_reference",
+            "time_hop_s",
+            "time_window_s",
+            "twelfth_octave_db",
+            "twelfth_octave_hz"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "input": {
+      "additionalProperties": false,
+      "properties": {
+        "analysis_sample_rate_hz": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "below_3s": {
+          "type": "boolean"
+        },
+        "below_400ms": {
+          "type": "boolean"
+        },
+        "channels": {
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "channels_in": {
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "channels_truncated": {
+          "type": "boolean"
+        },
+        "digital_silence": {
+          "type": "boolean"
+        },
+        "duration_s": {
+          "format": "double",
+          "type": "number"
+        },
+        "format": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mono_promoted": {
+          "type": "boolean"
+        },
+        "sample_rate_hz": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "samples": {
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "short_clip": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "analysis_sample_rate_hz",
+        "below_3s",
+        "below_400ms",
+        "channels",
+        "channels_in",
+        "channels_truncated",
+        "digital_silence",
+        "duration_s",
+        "mono_promoted",
+        "sample_rate_hz",
+        "samples",
+        "short_clip"
+      ],
+      "type": "object"
+    },
+    "loudness": {
+      "additionalProperties": false,
+      "properties": {
+        "crest_factor_db": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "integrated_lufs": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "lra_lu": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "momentary_max_lufs": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "peak_window": {
+          "additionalProperties": false,
+          "properties": {
+            "crest_factor_db": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "lufs": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "plr_db": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "window_fraction": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "crest_factor_db",
+            "lufs",
+            "plr_db",
+            "window_fraction"
+          ],
+          "type": "object"
+        },
+        "plr_db": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "rms_dbfs": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "sample_peak_dbfs": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "short_term_max_lufs": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "standard": {
+          "type": "string"
+        },
+        "true_peak_dbtp": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "crest_factor_db",
+        "integrated_lufs",
+        "lra_lu",
+        "momentary_max_lufs",
+        "peak_window",
+        "plr_db",
+        "rms_dbfs",
+        "sample_peak_dbfs",
+        "short_term_max_lufs",
+        "standard",
+        "true_peak_dbtp"
+      ],
+      "type": "object"
+    },
+    "normalization": {
+      "additionalProperties": false,
+      "properties": {
+        "applied_gain_db": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "mode": {
+          "type": "string"
+        },
+        "target_lufs": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "applied_gain_db",
+        "mode",
+        "target_lufs"
+      ],
+      "type": "object"
+    },
+    "notes": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "spectrum": {
+      "additionalProperties": false,
+      "properties": {
+        "gate_dbfs": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "hop": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "method": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "octave_summary_db": {
+          "additionalProperties": false,
+          "properties": {
+            "air_6000_20000": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "low_60_150": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "low_mid_150_500": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "mid_500_2000": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "presence_2000_6000": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "sub_20_60": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "air_6000_20000",
+            "low_60_150",
+            "low_mid_150_500",
+            "mid_500_2000",
+            "presence_2000_6000",
+            "sub_20_60"
+          ],
+          "type": "object"
+        },
+        "sample_rate_hz": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "short_clip": {
+          "type": "boolean"
+        },
+        "spectral_tilt_db_per_oct": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "spectral_tilt_fit_hz": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "type": "array"
+        },
+        "stft_frame": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "stft_frames": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "sub_slope_db_per_oct": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "sub_slope_fit_hz": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "type": "array"
+        },
+        "third_octave_db": {
+          "items": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "third_octave_hz": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "type": "array"
+        },
+        "window": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "gate_dbfs",
+        "hop",
+        "octave_summary_db",
+        "sample_rate_hz",
+        "short_clip",
+        "spectral_tilt_db_per_oct",
+        "spectral_tilt_fit_hz",
+        "stft_frame",
+        "sub_slope_db_per_oct",
+        "sub_slope_fit_hz",
+        "third_octave_hz",
+        "window"
+      ],
+      "type": "object"
+    },
+    "stereo": {
+      "additionalProperties": false,
+      "properties": {
+        "encoding": {
+          "type": "string"
+        },
+        "full_band_phase_correlation": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "low_end_phase_correlation_lt_120hz": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "mid_third_octave_db": {
+          "items": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "sibilance_side_5_7k": {
+          "additionalProperties": false,
+          "properties": {
+            "side_max_30ms_db": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "side_minus_mid_db": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "sustained_side_db": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "side_max_30ms_db",
+            "side_minus_mid_db",
+            "sustained_side_db"
+          ],
+          "type": "object"
+        },
+        "side_minus_mid_third_octave_db": {
+          "items": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "side_third_octave_db": {
+          "items": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "encoding",
+        "full_band_phase_correlation",
+        "low_end_phase_correlation_lt_120hz",
+        "sibilance_side_5_7k"
+      ],
+      "type": "object"
+    }
+  },
+  "required": [
+    "detail",
+    "dsp_version",
+    "input",
+    "loudness",
+    "normalization",
+    "notes",
+    "schema_version",
+    "spectrum",
+    "stereo"
+  ],
+  "title": "TrackVector",
+  "type": "object"
+}

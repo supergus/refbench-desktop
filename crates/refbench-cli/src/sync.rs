@@ -1,0 +1,259 @@
+//! Upload compact local TrackVector measurements. Audio never leaves this machine.
+
+use std::path::{Path, PathBuf};
+
+use refbench_dsp::{analyze_file, Detail};
+use serde_json::{json, Value};
+
+use crate::api;
+use crate::config::{self, Config};
+use crate::oauth;
+
+const PROJECTS_URL: &str = "https://refbench.app/projects/";
+const STEM_ROLES: &[&str] = &["drums", "bass", "vocals", "keys", "guitars", "fx", "other"];
+
+pub struct SyncRequest<'a> {
+    pub source: &'a Path,
+    pub vector: &'a Value,
+    pub project_title: Option<&'a str>,
+    pub label: Option<&'a str>,
+    pub stems: &'a [PathBuf],
+}
+
+pub fn basename_only(path: &Path) -> String {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .map(|name| name.replace('\\', "/"))
+        .map(|name| name.rsplit('/').next().unwrap_or(name.as_str()).to_string())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "bounce".to_string())
+}
+
+pub fn infer_stem_role(name: &str) -> &'static str {
+    let lowered = name.to_ascii_lowercase();
+    for role in STEM_ROLES {
+        if *role != "other" && lowered.contains(role) {
+            return role;
+        }
+    }
+    if lowered.contains("vocal") || lowered.contains("vox") {
+        return "vocals";
+    }
+    if lowered.contains("guitar") || lowered.contains("gtr") {
+        return "guitars";
+    }
+    if lowered.contains("drum") || lowered.contains("kick") || lowered.contains("snare") {
+        return "drums";
+    }
+    if lowered.contains("key") || lowered.contains("piano") || lowered.contains("synth") {
+        return "keys";
+    }
+    "other"
+}
+
+pub fn stem_name(path: &Path) -> String {
+    path.file_stem()
+        .and_then(|stem| stem.to_str())
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or("stem")
+        .to_string()
+}
+
+pub fn measure_stems(stems: &[PathBuf], bounce: &Value) -> Result<Vec<Value>, String> {
+    if stems.is_empty() {
+        return Ok(Vec::new());
+    }
+    let gain = bounce["normalization"]["applied_gain_db"]
+        .as_f64()
+        .ok_or_else(|| {
+            "bounce has no applied_gain_db, so stems cannot share its scale".to_string()
+        })?;
+    let mut payload = Vec::new();
+    for path in stems {
+        let name = stem_name(path);
+        let role = infer_stem_role(&name);
+        let vector =
+            analyze_file(path, Detail::Compact, Some(gain)).map_err(|err| err.to_string())?;
+        payload.push(json!({
+            "name": name,
+            "role": role,
+            "vector": vector,
+        }));
+    }
+    Ok(payload)
+}
+
+pub fn build_sync_payload(
+    source: &Path,
+    vector: &Value,
+    project_title: Option<&str>,
+    label: Option<&str>,
+    bus_stems: Option<&[Value]>,
+) -> Value {
+    let mut body = json!({
+        "vector": vector,
+        "source_filename": basename_only(source),
+    });
+    if let Some(title) = project_title
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        body["project_title"] = json!(title);
+    }
+    if let Some(label) = label.map(str::trim).filter(|value| !value.is_empty()) {
+        body["label"] = json!(label);
+    }
+    if let Some(stems) = bus_stems.filter(|items| !items.is_empty()) {
+        body["bus_stems"] = json!(stems);
+    }
+    body
+}
+
+pub fn payload_has_audio_bytes(payload: &Value) -> bool {
+    contains_audio(payload)
+}
+
+pub fn sync_summary(response: &Value) -> String {
+    let title = response["project"]["title"]
+        .as_str()
+        .unwrap_or("Untitled track");
+    let rev = response["revision"]["rev_number"]
+        .as_i64()
+        .or_else(|| response["revision"]["label"].as_str().and_then(parse_rev))
+        .unwrap_or(1);
+    format!("Synced {title} v{rev} {PROJECTS_URL}")
+}
+
+pub fn upload(request: SyncRequest<'_>) -> Result<String, String> {
+    let mut config = config::load();
+    oauth::ensure_fresh_token(&mut config)?;
+    let stems = measure_stems(request.stems, request.vector)?;
+    let payload = build_sync_payload(
+        request.source,
+        request.vector,
+        request.project_title,
+        request.label,
+        Some(stems.as_slice()),
+    );
+    if payload_has_audio_bytes(&payload) {
+        return Err("sync payload unexpectedly contained audio data".into());
+    }
+    let filename = payload["source_filename"].as_str().unwrap_or("");
+    if filename.contains('/') || filename.contains('\\') {
+        return Err("sync source_filename must be a basename".into());
+    }
+    let response = api::request(
+        &config,
+        "POST",
+        "/v1/measurements/sync",
+        &[],
+        Some(&payload),
+    )?;
+    Ok(sync_summary(&response))
+}
+
+pub fn should_sync(explicit: bool, config: &Config) -> bool {
+    explicit || (config.auto_sync && (config::logged_in(config) || has_api_key(config)))
+}
+
+fn has_api_key(config: &Config) -> bool {
+    config
+        .api_key
+        .as_ref()
+        .is_some_and(|value| !value.is_empty())
+}
+
+fn parse_rev(label: &str) -> Option<i64> {
+    label.strip_prefix('v')?.parse().ok()
+}
+
+fn contains_audio(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => map.iter().any(|(key, child)| {
+            let lowered = key.to_ascii_lowercase();
+            matches!(
+                lowered.as_str(),
+                "pcm"
+                    | "audio"
+                    | "audio_bytes"
+                    | "audio_url"
+                    | "waveform"
+                    | "wav"
+                    | "flac"
+                    | "raw_audio"
+                    | "file_bytes"
+                    | "signal"
+            ) || (lowered == "samples" && child.is_array())
+                || contains_audio(child)
+        }),
+        Value::Array(items) => items.iter().any(contains_audio),
+        Value::String(text) => looks_like_audio_url(text),
+        _ => false,
+    }
+}
+
+fn looks_like_audio_url(value: &str) -> bool {
+    let lowered = value.to_ascii_lowercase();
+    (lowered.starts_with("http://")
+        || lowered.starts_with("https://")
+        || lowered.starts_with("file://"))
+        && [".wav", ".flac", ".aiff", ".mp3", ".m4a", ".ogg", ".caf"]
+            .iter()
+            .any(|suffix| lowered.contains(suffix))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::path::Path;
+
+    fn compact_vector() -> Value {
+        json!({
+            "schema_version": "1.0.0",
+            "dsp_version": "1.0.0",
+            "detail": "compact",
+            "input": {"samples": 48000, "sample_rate": 48000, "channels": 2},
+            "loudness": {"integrated_lufs": -14.0},
+            "normalization": {"mode": "self_minus14_lufs", "applied_gain_db": 0.0},
+            "spectrum": {"bands": []},
+            "stereo": {},
+            "notes": []
+        })
+    }
+
+    #[test]
+    fn sync_payload_uses_basename_and_contains_no_audio_bytes() {
+        let source = Path::new("/Users/mixer/My Mixes/night-bus-final.wav");
+        let vector = compact_vector();
+        let payload = build_sync_payload(source, &vector, Some("Night Bus"), Some("print"), None);
+        let encoded = serde_json::to_vec(&payload).unwrap();
+        assert_eq!(payload["source_filename"], "night-bus-final.wav");
+        assert_eq!(payload["project_title"], "Night Bus");
+        assert_eq!(payload["label"], "print");
+        assert!(payload.get("audio").is_none());
+        assert!(payload.get("pcm").is_none());
+        assert!(!payload_has_audio_bytes(&payload));
+        assert!(!encoded.windows(4).any(|window| window == b"RIFF"));
+        assert!(!String::from_utf8_lossy(&encoded).contains("/Users/mixer"));
+        assert!(
+            encoded.len() < 8_192,
+            "compact payload was {} bytes",
+            encoded.len()
+        );
+        let windows = Path::new(r"C:\Users\Chris\My Mixes\bounce.WAV");
+        assert_eq!(basename_only(windows), "bounce.WAV");
+    }
+
+    #[test]
+    fn sync_summary_prints_title_revision_and_projects_url() {
+        let summary = sync_summary(&json!({
+            "project": {"title": "Night Bus"},
+            "revision": {"rev_number": 2, "label": "v2"}
+        }));
+        assert_eq!(
+            summary,
+            "Synced Night Bus v2 https://refbench.app/projects/"
+        );
+    }
+}

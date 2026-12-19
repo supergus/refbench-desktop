@@ -1,0 +1,39 @@
+[package]
+name = "refbench-cli"
+version = "1.0.0"
+edition = "2021"
+description = "Standalone RefBench executable. Local DSP plus a thin HTTP client."
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "refbench"
+path = "src/main.rs"
+
+# Compiled into the build script on every host so Cargo.lock contains it and
+# `cargo build --locked` resolves on Windows MSVC. build.rs only calls it when
+# the host is Windows, so Linux and macOS binaries are unchanged.
+[build-dependencies]
+winresource = "=0.1.14"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "=0.1.14"
+
+[dependencies]
+chrono = { version = "=0.4.38", default-features = false, features = ["clock", "std"] }
+clap = { version = "=4.5.23", features = ["derive"] }
+refbench-dsp = { path = "../refbench-dsp" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.128"
+ureq = { version = "=2.9.7", features = ["json"] }
+sha2 = "=0.10.8"
+base64 = "=0.22.1"
+getrandom = "=0.2.17"
+# Newer releases of these crates need Cargo edition 2024.
+url = "=2.5.0"
+idna = "=0.5.0"
+zeroize = "=1.8.1"
+webpki-roots = "=0.26.8"
+anstyle-query = "=1.1.1"
+anstyle-wincon = "=3.0.6"
+windows-sys = "=0.52.0"

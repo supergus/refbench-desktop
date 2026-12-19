@@ -1,0 +1,37 @@
+//! Reference metrology DSP (`dsp_version` 1.0.0).
+//!
+//! The core is pure Rust and does not depend on Python or any audio driver.
+//! A future plugin can call the same functions the Phase 1 bindings use.
+//! Analysis owns its PCM buffers and returns only acoustic statistics:
+//! nothing in the report can reconstruct the waveform.
+
+#![forbid(unsafe_code)]
+
+mod analyze;
+mod audio;
+mod bands;
+mod biquad;
+mod context;
+mod error;
+mod loudness;
+mod pipeline;
+mod resample;
+mod stereo;
+mod stft;
+mod util;
+mod vector;
+
+pub use analyze::{analyze_file, analyze_interleaved, analyze_stereo, Detail};
+pub use audio::decode_file;
+pub use context::{AnalysisContext, CachedStft};
+pub use error::DspError;
+pub use pipeline::{
+    track_vector_schema, AnalysisPipeline, DspModule, LoudnessModule, SpectrumModule, StereoModule,
+    CORE_MODULE_IDS,
+};
+pub use stft::StftPower;
+pub use vector::TrackVector;
+
+pub const DSP_VERSION: &str = "1.0.0";
+pub const SCHEMA_VERSION: &str = "1.0.0";
+pub const TARGET_LUFS: f64 = -14.0;

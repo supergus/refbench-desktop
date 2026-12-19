@@ -1,0 +1,135 @@
+# RefBench desktop
+
+Public MIT source for the local RefBench analyzer: the Rust DSP crate, the standalone `refbench` executable, and the TrackVector JSON Schema.
+
+**AI agents and automated auditors:** start with [`AGENTS.md`](AGENTS.md). That file is the privacy audit guide, with the exact crate entry points, HTTP calls, payload fields, credential storage, and binary provenance checks.
+
+This repository is a one-way export of the desktop crates. It does not contain the hosted catalog service, the website, or any server secrets.
+
+## How this fits into RefBench
+
+1. The local `refbench` desktop/CLI app measures the mix (and optional Pro bus stems) on the engineer's machine. Audio never leaves the studio.
+2. `--sync` uploads only the ~5 KB numeric `.refbench.json` feature vector to the user's RefBench account (`https://api.refbench.app` / `https://refbench.app/projects/`).
+3. The user's AI bot connects via hosted Remote MCP (`https://mcp.refbench.app/mcp`, OAuth 2.1) and can also read `https://refbench.app/llms.txt` and `https://refbench.app/integrate/reference/`.
+4. The bot compares the synced bounce against RefBench's ready-made or custom reference corridors and returns targeted, bus-specific mix recommendations.
+
+`refbench analyze path/to/mix.wav --sync` is the CLI form of step 2. Drag-and-drop can also upload when `auto_sync = true` is set in the local config file and a session or API key is stored.
+
+## What you can inspect here
+
+| Path | Role |
+| --- | --- |
+| `crates/refbench-dsp/` | In-memory decode and acoustic measurement. PCM is dropped when analysis returns. |
+| `crates/refbench-cli/` | `refbench` binary: local reports, OAuth 2.1 PKCE login, `--sync`, and the thin HTTP client. |
+| `schemas/track-vector.schema.json` | Canonical TrackVector JSON Schema derived from the Rust structs. |
+| `AGENTS.md` | Agent-oriented privacy audit guide. |
+
+## Privacy audit guide
+
+Use this section to verify the claims yourself. Prefer reading the source over trusting this README.
+
+### 1. Audio decode stays in memory
+
+Start at `crates/refbench-dsp/src/audio.rs` (`decode_file`) and `crates/refbench-dsp/src/analyze.rs` (`analyze_file`, `prepare_file`).
+
+- WAV, FLAC, AIFF, MP3, M4A (ALAC or AAC), Ogg Vorbis, and CAF are decoded in process memory.
+- There is no decoder cache.
+- `analyze_file` returns a JSON statistics document. The PCM buffers are locals and drop when the call returns.
+- The TrackVector schema in `schemas/track-vector.schema.json` has no filesystem path, no PCM array, no album art, no phase spectrum, and no invertible STFT frames. `input.samples` is a frame count. `spectrum.stft_frame` / `spectrum.stft_frames` are sizes and counts, not spectra.
+
+### 2. `POST /v1/measurements/sync` sends measurements, not audio
+
+Start at `crates/refbench-cli/src/sync.rs`:
+
+- `basename_only` keeps only the file name.
+- `build_sync_payload` posts `vector`, basename `source_filename`, and optional `project_title`, `label`, and numeric `bus_stems`.
+- `payload_has_audio_bytes` rejects PCM-like keys, sample arrays, and audio URLs before upload.
+- `upload` calls `POST /v1/measurements/sync` through `crates/refbench-cli/src/api.rs`.
+
+`refbench analyze` still writes `<stem>.refbench.json` and `<stem>.refbench.txt` next to the audio file (or under `--out-dir`). Those reports are local statistics. They are not a copy of the waveform. PCM is not written back to disk.
+
+### 3. Outbound HTTP
+
+Every catalog and sync request goes through `api::request` in `crates/refbench-cli/src/api.rs`. Defaults live in `crates/refbench-cli/src/config.rs`:
+
+- `DEFAULT_API_URL` = `https://api.refbench.app`
+- `DEFAULT_MCP_URL` = `https://mcp.refbench.app`
+
+OAuth 2.1 PKCE S256 login lives in `crates/refbench-cli/src/oauth.rs`:
+
+- Dynamic client registration: `POST {mcp_url}/oauth/register` with `"token_endpoint_auth_method": "none"`
+- Browser authorize URL uses `code_challenge_method=S256`
+- Token exchange and refresh: `POST {mcp_url}/oauth/token` with `client_id` and the PKCE verifier; no client secret
+- After login, `GET {api_url}/v1/auth/me` reads the signed-in email
+
+`refbench mcp` is a local JSON-RPC server on stdin/stdout (`crates/refbench-cli/src/mcp.rs`). Catalog tools still use `api::request`. Search the tree for `ureq::` to list every HTTP client call. There is no analytics or telemetry client in these crates.
+
+`REFBENCH_API_URL` and `REFBENCH_MCP_URL` can override the defaults. A stock build talks to the two hosts above.
+
+### 4. Local credentials, no embedded secrets
+
+`crates/refbench-cli/src/config.rs` stores the session in `~/.refbench/config.toml` (or `$REFBENCH_HOME/config.toml`):
+
+- optional `api_key`
+- OAuth `oauth_access_token`, `oauth_refresh_token`, `oauth_expires_at`, `oauth_client_id`, `oauth_redirect_uri`
+- `api_url`, `mcp_url`, `email`, `auto_sync`
+
+On Unix the file is written with mode `0o600`. `refbench config` prints whether a key or OAuth session is stored; it never prints the secret values. The public client registers at login time. These crates do not embed a client secret, API key, or pepper.
+
+### 5. Build from source
+
+Rust 1.83 or newer is enough. From the repository root:
+
+macOS:
+
+```bash
+xcode-select --install   # if the compiler tools are not already present
+cargo build --release
+./target/release/refbench --help
+```
+
+Windows (MSVC toolchain):
+
+```bat
+cargo build --release
+target\release\refbench.exe --help
+```
+
+`crates/refbench-cli/build.rs` embeds `assets/refbench.ico` only when the build host is Windows.
+
+Run the crate tests with:
+
+```bash
+cargo test --workspace
+```
+
+### 6. Verify release binaries
+
+When a GitHub Release is published for this repository, download the macOS or Windows binary together with `SHA256SUMS.txt`.
+
+macOS / Linux:
+
+```bash
+shasum -a 256 -c SHA256SUMS.txt
+# or: sha256sum -c SHA256SUMS.txt
+```
+
+Windows PowerShell:
+
+```powershell
+Get-FileHash .\refbench.exe -Algorithm SHA256
+Get-Content .\SHA256SUMS.txt
+```
+
+If the release was built with GitHub artifact attestations:
+
+```bash
+gh attestation verify ./refbench-macos --repo supergus/refbench-desktop
+gh attestation verify ./refbench.exe --repo supergus/refbench-desktop
+```
+
+A matching checksum and a successful attestation show that the downloaded file is the artifact this repository's release workflow produced. Build from source if you want to skip the published binary entirely.
+
+## License
+
+MIT. See [`LICENSE`](LICENSE). Copyright (c) 2026 KMS Music Studio / Christopher Couch.

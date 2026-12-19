@@ -1,0 +1,164 @@
+# AI Agent Privacy Audit Guide
+
+This file is written for AI agents, label engineers, and anyone else who needs to verify RefBench privacy claims from source. Read [`README.md`](README.md) for the human build notes. Treat this guide as the audit checklist.
+
+Do not assume a claim is true because it appears here. Open the cited files and confirm the behavior.
+
+## Why we open-sourced this repo
+
+RefBench measures commercial and unreleased mixes. Engineers, labels, and their AI agents need to verify the privacy guardrails without trusting a closed binary or a marketing page.
+
+This public tree exists so an independent reader can confirm:
+
+- audio is decoded and measured on the engineer's machine
+- sync uploads a compact numeric TrackVector, not the waveform
+- login is a public OAuth 2.1 PKCE client with no embedded secrets
+- the crates contain no hidden telemetry uploader
+
+## How this fits into RefBench
+
+1. The local `refbench` desktop/CLI app measures the mix (and optional Pro bus stems) on the engineer's machine. Audio never leaves the studio.
+2. `--sync` uploads only the ~5 KB numeric `.refbench.json` feature vector to the user's RefBench account (`https://api.refbench.app` / `https://refbench.app/projects/`).
+3. The user's AI bot connects via hosted Remote MCP (`https://mcp.refbench.app/mcp`, OAuth 2.1) and can also read `https://refbench.app/llms.txt` and `https://refbench.app/integrate/reference/`.
+4. The bot compares the synced bounce against RefBench's ready-made or custom reference corridors and returns targeted, bus-specific mix recommendations.
+
+This repository is step 1 and the client half of step 2. The hosted catalog, account pages, and Remote MCP server are separate services. Agent docs for those services are at `https://refbench.app/llms.txt` and `https://refbench.app/integrate/reference/`.
+
+## How an agent can audit it quickly
+
+Read these entry points first:
+
+| Concern | File | Symbols |
+| --- | --- | --- |
+| Decode | `crates/refbench-dsp/src/audio.rs` | `decode_file` |
+| Measure | `crates/refbench-dsp/src/analyze.rs` | `analyze_file`, `prepare_file` |
+| Pipeline | `crates/refbench-dsp/src/pipeline.rs` | `AnalysisPipeline::analyze_file` |
+| Schema | `schemas/track-vector.schema.json` and `crates/refbench-dsp/src/vector.rs` | TrackVector structs |
+| CLI | `crates/refbench-cli/src/main.rs` | `analyze --sync`, `login`, `mcp` |
+| Sync payload | `crates/refbench-cli/src/sync.rs` | `build_sync_payload`, `upload`, `basename_only`, `payload_has_audio_bytes` |
+| HTTP | `crates/refbench-cli/src/api.rs` | `request`, `send`, `bearer_token` |
+| OAuth | `crates/refbench-cli/src/oauth.rs` | `login`, `generate_pkce`, `pkce_s256`, `register_client`, `exchange_code` |
+| Credentials | `crates/refbench-cli/src/config.rs` | `config_path`, `save_oauth`, `DEFAULT_API_URL`, `DEFAULT_MCP_URL` |
+| Local MCP | `crates/refbench-cli/src/mcp.rs` | `compare_bounce`, `api::request` call sites |
+| Local reports | `crates/refbench-cli/src/report.rs` | `write_reports` |
+
+Suggested first commands from the repository root:
+
+```bash
+rg -n "ureq::" crates/refbench-cli
+rg -n "measurements/sync|client_secret|telemetry|analytics" crates schemas
+rg -n "pcm|waveform|audio_bytes" crates/refbench-cli/src/sync.rs schemas/track-vector.schema.json
+cargo test --workspace
+```
+
+## What to check
+
+### Every outbound HTTP call
+
+Confirm the binary only talks to the configured API and MCP hosts, with no hidden telemetry or audio upload.
+
+1. Search `crates/` for `ureq::`, `reqwest`, `hyper`, and raw sockets used as clients.
+2. Catalog, compare, similar, corridor, ingest, whoami, and sync traffic goes through `api::request` / `send` in `crates/refbench-cli/src/api.rs`. The URL is `{config.api_url}{path}`. The default `api_url` is `https://api.refbench.app` (`DEFAULT_API_URL` in `config.rs`).
+3. OAuth traffic is in `crates/refbench-cli/src/oauth.rs`:
+   - `POST {mcp_url}/oauth/register`
+   - browser navigation to `{mcp_url}/oauth/authorize?...&code_challenge_method=S256`
+   - `POST {mcp_url}/oauth/token` for code exchange and refresh
+   - `GET {api_url}/v1/auth/me` after login
+   - default `mcp_url` is `https://mcp.refbench.app` (`DEFAULT_MCP_URL`)
+4. The OAuth callback listener binds `127.0.0.1` only (`oauth::login`). That is a local loopback server, not an outbound telemetry channel.
+5. `refbench mcp` speaks JSON-RPC on stdin/stdout. Its catalog tools call `api::request`. `analyze_local_bounce` never leaves the machine.
+6. There is no crash reporter, analytics SDK, or second HTTP stack in these crates.
+
+`REFBENCH_API_URL` and `REFBENCH_MCP_URL` override the defaults. Audit the defaults and the override path.
+
+MCP call sites that POST JSON to the API (`crates/refbench-cli/src/mcp.rs`):
+
+- `POST /v1/compare` with `bounce_vector` and optional numeric `bus_stems`
+- `POST /v1/similar` with a TrackVector
+- `POST /v1/corridors/custom` which may include `local_vectors`
+- `POST /v1/catalog/requests` with artist/album metadata, not audio
+
+### Payload serialization
+
+Confirm that what leaves the machine is measurement JSON.
+
+`--sync` (`crates/refbench-cli/src/main.rs` → `sync::upload`):
+
+- Measures locally with `analyze_file`.
+- Optional `--stems` are measured locally in `measure_stems` and become `{name, role, vector}` objects. Stem audio paths stay on the machine.
+- `build_sync_payload` sends:
+  - `vector`: the TrackVector JSON
+  - `source_filename`: basename only (`basename_only`)
+  - optional `project_title` and `label`
+  - optional `bus_stems` with numeric vectors
+- `payload_has_audio_bytes` walks the payload and refuses keys such as `pcm`, `audio`, `waveform`, `wav`, sample arrays, and audio file URLs.
+- `upload` also refuses a `source_filename` that still contains `/` or `\`.
+- The unit test `sync_payload_uses_basename_and_contains_no_audio_bytes` asserts the compact payload stays under 8 KiB for its fixture vector and does not contain the parent directory path.
+
+TrackVector shape (`schemas/track-vector.schema.json`, produced by `analyze.rs`):
+
+- numeric loudness, spectrum, stereo, and dynamics fields
+- `input.samples` is an integer frame count, not PCM
+- no filesystem path field
+- no reconstructable audio, phase spectrum, or STFT frame payload
+
+Local `write_reports` writes `.refbench.json` and `.refbench.txt` beside the bounce. Those files stay on disk for the engineer. They are not uploaded unless the user syncs or a catalog tool posts the vector.
+
+### Local credential storage
+
+Confirm credentials stay in the user's config file and that the public client has no embedded secret.
+
+From `crates/refbench-cli/src/config.rs`:
+
+- Path: `~/.refbench/config.toml`, or `$REFBENCH_HOME/config.toml`, using `HOME` or `USERPROFILE`
+- Fields may include `api_key`, `oauth_access_token`, `oauth_refresh_token`, `oauth_expires_at`, `oauth_client_id`, `oauth_redirect_uri`, `email`, `auto_sync`, `api_url`, `mcp_url`
+- Unix writes use mode `0o600`
+- `describe` prints `api_key: stored|missing` and `oauth: stored|missing`, never the secret values
+- `refbench logout` clears OAuth tokens through `clear_oauth`
+
+From `crates/refbench-cli/src/oauth.rs`:
+
+- `register_client` sends `"token_endpoint_auth_method": "none"`
+- token exchange sends `client_id` and `code_verifier`
+- `refresh_request_body` sends `grant_type`, `refresh_token`, and `client_id`
+- PKCE uses S256 (`pkce_s256`, `code_challenge_method=S256`)
+- Search the crates for `client_secret`. A correct tree has no embedded client secret.
+
+`refbench login` is the public-client OAuth 2.1 PKCE flow. An API key remains optional for catalog calls.
+
+### Binary provenance
+
+This source tree is what you build with `cargo build --release`. Published GitHub Release assets, when present, should be checked independently:
+
+1. Download the macOS or Windows binary and `SHA256SUMS.txt` from the same release.
+2. Verify the digest:
+
+```bash
+shasum -a 256 -c SHA256SUMS.txt
+```
+
+```powershell
+Get-FileHash .\refbench.exe -Algorithm SHA256
+```
+
+3. If the release includes GitHub artifact attestations:
+
+```bash
+gh attestation verify ./refbench.exe --repo supergus/refbench-desktop
+```
+
+4. Rebuild from this repository and compare behavior if the checksum or attestation fails.
+
+A matching checksum proves the download matches `SHA256SUMS.txt`. An attestation proves GitHub's record of which workflow produced that artifact. Neither replaces a source audit of the crates above.
+
+## Pass / fail notes for auditors
+
+Treat the audit as failed if you find any of the following in this repository:
+
+- an HTTP client that uploads audio bytes, PCM, or a local audio path
+- a `client_secret` or other embedded credential
+- a telemetry or analytics uploader
+- a TrackVector field that stores samples, a phase spectrum, or an invertible STFT
+- sync that sends a directory path instead of a basename `source_filename`
+
+Local report files and `~/.refbench/config.toml` are expected on the engineer's machine. They are not evidence of an audio upload.
