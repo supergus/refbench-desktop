@@ -2,8 +2,11 @@
 
 use crate::config::{self, Config};
 
-pub const PRIVACY_NOTE: &str = "Audio stays 100% local — only ~5 KB numeric vectors sync";
+pub const PRIVACY_NOTE: &str =
+    "Audio stays 100% local — only the analysis is passed to RefBench servers.";
 pub const PROJECTS_URL: &str = "https://refbench.app/projects/";
+pub const SIGNED_OUT_DROP_NOTE: &str = "Until you sign in, if you drag and drop an audio file onto the app icon, it will save the analysis in .txt and .json files next to the audio, but it will not be able to upload the analysis to your account in RefBench.";
+pub const LOGIN_PERSIST_NOTE: &str = "After logging in, you may close the app. Login status will persist until you open the app again and explicitly log out.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuChoice {
@@ -37,7 +40,7 @@ pub fn menu_prompt(signed_in: bool) -> &'static str {
     if signed_in {
         "Press [L] + Enter to switch account, [O] + Enter to sign out, or [Enter] to close:"
     } else {
-        "Press [L] + Enter to sign in in your browser, or [Enter] to close:"
+        "Press [L] + Enter to sign in in your browser, or [Enter] to close."
     }
 }
 
@@ -73,6 +76,25 @@ pub fn launch_screen(config: &Config, version: &str, binary: &str) -> String {
         text.push('\n');
     }
     text
+}
+
+/// Signed-out double-click screen, including the prompt and trailing notes.
+/// Printed in full before the first input line is read.
+pub fn signed_out_interactive_screen(version: &str) -> String {
+    format!(
+        "RefBench {version}\n{PRIVACY_NOTE}\n\nNot signed in\n\n{}\n\n{SIGNED_OUT_DROP_NOTE}\n\n{LOGIN_PERSIST_NOTE}\n",
+        menu_prompt(false)
+    )
+}
+
+/// Signed-in double-click screen, including the prompt and persistence note.
+/// Printed in full before the first input line is read.
+pub fn signed_in_interactive_screen(config: &Config, version: &str, binary: &str) -> String {
+    format!(
+        "{}\n{}\n\n{LOGIN_PERSIST_NOTE}\n",
+        launch_screen(config, version, binary),
+        menu_prompt(true)
+    )
 }
 
 pub fn noninteractive_usage(binary: &str) -> String {
@@ -132,7 +154,7 @@ mod tests {
         assert!(!config::signed_in(&config));
         assert_eq!(
             menu_prompt(false),
-            "Press [L] + Enter to sign in in your browser, or [Enter] to close:"
+            "Press [L] + Enter to sign in in your browser, or [Enter] to close."
         );
 
         config.api_key = Some("rb_local_placeholder".into());
@@ -153,6 +175,10 @@ mod tests {
         let screen = launch_screen(&config, "1.0.0", "refbench.exe");
         assert!(screen.contains("RefBench 1.0.0"));
         assert!(screen.contains(PRIVACY_NOTE));
+        assert_eq!(
+            PRIVACY_NOTE,
+            "Audio stays 100% local — only the analysis is passed to RefBench servers."
+        );
         assert!(screen.contains("Signed in as mixer@example.com"));
         assert!(screen.contains(
             "Drag & drop any WAV, FLAC, AIFF, M4A, or MP3 onto refbench.exe to measure and auto-sync to https://refbench.app/projects/."
@@ -163,6 +189,33 @@ mod tests {
         config.api_key = None;
         let signed_out = launch_screen(&config, "1.0.0", "refbench.exe");
         assert!(signed_out.contains("Not signed in"));
+        assert!(signed_out.contains(PRIVACY_NOTE));
         assert!(!signed_out.contains("Drag & drop any WAV"));
+
+        let interactive = signed_out_interactive_screen("1.0.0");
+        assert_eq!(
+            interactive,
+            "\
+RefBench 1.0.0
+Audio stays 100% local — only the analysis is passed to RefBench servers.
+
+Not signed in
+
+Press [L] + Enter to sign in in your browser, or [Enter] to close.
+
+Until you sign in, if you drag and drop an audio file onto the app icon, it will save the analysis in .txt and .json files next to the audio, but it will not be able to upload the analysis to your account in RefBench.
+
+After logging in, you may close the app. Login status will persist until you open the app again and explicitly log out.
+"
+        );
+        assert!(interactive.contains(LOGIN_PERSIST_NOTE));
+
+        config.oauth_access_token = Some("rbo_access".into());
+        config.email = Some("mixer@example.com".into());
+        let signed_in_interactive = signed_in_interactive_screen(&config, "1.0.0", "refbench.exe");
+        assert!(signed_in_interactive.contains("Signed in as mixer@example.com"));
+        assert!(signed_in_interactive.contains(menu_prompt(true)));
+        assert!(signed_in_interactive.contains(LOGIN_PERSIST_NOTE));
+        assert!(signed_in_interactive.ends_with(&format!("{LOGIN_PERSIST_NOTE}\n")));
     }
 }

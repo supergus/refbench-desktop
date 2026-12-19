@@ -390,21 +390,57 @@ fn write_http(stream: &mut TcpStream, status: u16, body: &str) -> Result<(), Str
     Ok(())
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct BrowserCommandSpec {
+    program: &'static str,
+    args: Vec<String>,
+}
+
+/// Windows launcher that never goes through `cmd.exe`, so `&`, `?`, `%`, and
+/// `=` in OAuth query strings reach the default browser untouched.
+#[cfg(any(test, target_os = "windows"))]
+fn windows_browser_command_spec(url: &str) -> BrowserCommandSpec {
+    BrowserCommandSpec {
+        program: "rundll32",
+        args: vec!["url.dll,FileProtocolHandler".to_string(), url.to_string()],
+    }
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn macos_browser_command_spec(url: &str) -> BrowserCommandSpec {
+    BrowserCommandSpec {
+        program: "open",
+        args: vec![url.to_string()],
+    }
+}
+
+#[cfg(any(test, all(unix, not(target_os = "macos"))))]
+fn linux_browser_command_spec(url: &str) -> BrowserCommandSpec {
+    BrowserCommandSpec {
+        program: "xdg-open",
+        args: vec![url.to_string()],
+    }
+}
+
+/// Program and arguments used to open `url` in the default browser.
+fn browser_command_spec(url: &str) -> BrowserCommandSpec {
+    #[cfg(target_os = "windows")]
+    {
+        windows_browser_command_spec(url)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos_browser_command_spec(url)
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        linux_browser_command_spec(url)
+    }
+}
+
 fn open_browser(url: &str) {
-    let result = {
-        #[cfg(target_os = "windows")]
-        {
-            Command::new("cmd").args(["/C", "start", "", url]).spawn()
-        }
-        #[cfg(target_os = "macos")]
-        {
-            Command::new("open").arg(url).spawn()
-        }
-        #[cfg(all(unix, not(target_os = "macos")))]
-        {
-            Command::new("xdg-open").arg(url).spawn()
-        }
-    };
+    let spec = browser_command_spec(url);
+    let result = Command::new(spec.program).args(&spec.args).spawn();
     if result.is_err() {
         println!("Could not open a browser automatically. Paste the URL above.");
     }
@@ -558,5 +594,62 @@ mod tests {
         assert_eq!(state.as_deref(), Some("xyz 1"));
         let err = parse_callback_target("/callback?error=access_denied").unwrap_err();
         assert!(err.contains("access_denied"));
+    }
+
+    #[test]
+    fn windows_browser_command_does_not_use_cmd_and_keeps_oauth_query() {
+        let url = authorize_url(
+            "https://mcp.refbench.app",
+            "rbcli_example",
+            "http://127.0.0.1:54321/callback",
+            "pkce-challenge",
+            "oauth-state",
+        );
+        assert!(
+            url.contains('&'),
+            "authorize URL should contain query separators"
+        );
+
+        let spec = windows_browser_command_spec(&url);
+        assert_ne!(spec.program, "cmd");
+        assert_eq!(spec.program, "rundll32");
+        assert_eq!(
+            spec.args,
+            vec!["url.dll,FileProtocolHandler".to_string(), url.clone(),]
+        );
+        assert!(
+            !spec
+                .args
+                .iter()
+                .any(|arg| arg.eq_ignore_ascii_case("cmd") || arg == "/C" || arg == "start"),
+            "Windows browser command must not invoke cmd /C start"
+        );
+
+        let launched = &spec.args[1];
+        assert_eq!(launched, &url);
+        assert!(launched.contains('&'));
+        for key in [
+            "client_id",
+            "redirect_uri",
+            "code_challenge",
+            "state",
+            "scope",
+        ] {
+            assert!(
+                launched.contains(&format!("{key}=")),
+                "Windows browser command dropped {key} from {launched}"
+            );
+        }
+    }
+
+    #[test]
+    fn macos_and_linux_browser_commands_pass_the_url_directly() {
+        let url = "https://mcp.refbench.app/oauth/authorize?client_id=rbcli&state=abc";
+        let macos = macos_browser_command_spec(url);
+        assert_eq!(macos.program, "open");
+        assert_eq!(macos.args, vec![url.to_string()]);
+        let linux = linux_browser_command_spec(url);
+        assert_eq!(linux.program, "xdg-open");
+        assert_eq!(linux.args, vec![url.to_string()]);
     }
 }
