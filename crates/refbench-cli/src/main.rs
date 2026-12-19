@@ -145,23 +145,31 @@ fn run_double_click() -> u8 {
     let config = config::load();
     let signed_in = config::signed_in(&config);
     let binary = desktop::binary_name();
-    print!(
-        "{}",
-        desktop::launch_screen(&config, env!("CARGO_PKG_VERSION"), binary)
-    );
-    let _ = io::stdout().flush();
-
     if !stdin_interactive() {
+        print!(
+            "{}",
+            desktop::launch_screen(&config, env!("CARGO_PKG_VERSION"), binary)
+        );
         println!();
         print!("{}", desktop::noninteractive_usage(binary));
         let _ = io::stdout().flush();
         return 0;
     }
 
+    if signed_in {
+        print!(
+            "{}",
+            desktop::signed_in_interactive_screen(&config, env!("CARGO_PKG_VERSION"), binary)
+        );
+    } else {
+        print!(
+            "{}",
+            desktop::signed_out_interactive_screen(env!("CARGO_PKG_VERSION"))
+        );
+    }
+    let _ = io::stdout().flush();
+
     loop {
-        println!();
-        println!("{}", desktop::menu_prompt(signed_in));
-        let _ = io::stdout().flush();
         let mut line = String::new();
         match io::stdin().read_line(&mut line) {
             Ok(0) | Err(_) => return 0,
@@ -174,9 +182,16 @@ fn run_double_click() -> u8 {
             desktop::MenuChoice::Unknown => {
                 if signed_in {
                     println!("Enter L, O, or press Enter to close.");
+                    println!("{}", desktop::menu_prompt(true));
                 } else {
                     println!("Enter L or press Enter to close.");
+                    println!("{}", desktop::menu_prompt(false));
+                    println!();
+                    println!("{}", desktop::SIGNED_OUT_DROP_NOTE);
                 }
+                println!();
+                println!("{}", desktop::LOGIN_PERSIST_NOTE);
+                let _ = io::stdout().flush();
             }
         }
     }
