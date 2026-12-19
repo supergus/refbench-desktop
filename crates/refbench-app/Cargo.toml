@@ -1,0 +1,51 @@
+[package]
+name = "refbench-app"
+version = "1.0.0"
+edition = "2021"
+description = "Native RefBench desktop GUI. Audio stays local; only analysis vectors are synced."
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "refbench-app"
+path = "src/main.rs"
+
+[lib]
+name = "refbench_app"
+path = "src/lib.rs"
+
+[build-dependencies]
+winresource = "=0.1.14"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "=0.1.14"
+
+[dependencies]
+eframe = { version = "=0.29.1", default-features = false, features = [
+    "glow",
+    "default_fonts",
+    "x11",
+] }
+refbench-core = { path = "../refbench-core" }
+# rfd 0.15 pulls zbus 5 / edition 2024. 0.14 stays on the 1.83 toolchain.
+rfd = { version = "=0.14.1", default-features = false, features = ["gtk3"] }
+serde_json = "1.0.128"
+# Keep transitive GUI crates on versions that compile with Rust 1.83.
+indexmap = "=2.6.0"
+getrandom = "=0.2.17"
+image = "=0.25.5"
+uuid = "=1.11.0"
+ab_glyph = "=0.2.28"
+ab_glyph_rasterizer = "=0.1.8"
+owned_ttf_parser = "=0.24.0"
+avif-serialize = "=0.8.2"
+zune-inflate = "=0.2.54"
+unicode-segmentation = "=1.12.0"
+jobserver = "=0.1.32"
+ahash = "=0.8.11"
+zerocopy = "=0.7.35"
+toml_parser = "=1.0.6"
+ttf-parser = "=0.24.1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+wayland-protocols = "=0.32.5"

@@ -17,6 +17,7 @@ mod loudness;
 mod pipeline;
 mod resample;
 mod stereo;
+mod stem_integrity;
 mod stft;
 mod util;
 mod vector;
@@ -25,6 +26,9 @@ pub use analyze::{analyze_file, analyze_interleaved, analyze_stereo, Detail};
 pub use audio::decode_file;
 pub use context::{AnalysisContext, CachedStft};
 pub use error::DspError;
+pub use stem_integrity::{
+    analyze_stem_integrity, decode_buffer, AudioBuffer, MissingBand, StemFlag, StemIntegrityReport,
+};
 pub use pipeline::{
     track_vector_schema, AnalysisPipeline, DspModule, LoudnessModule, SpectrumModule, StereoModule,
     CORE_MODULE_IDS,
