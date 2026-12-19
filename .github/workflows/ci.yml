@@ -39,7 +39,11 @@ jobs:
 
       - name: Install ffmpeg (macOS)
         if: runner.os == 'macOS'
-        run: brew install ffmpeg
+        run: |
+          brew install ffmpeg-full
+          echo "$(brew --prefix ffmpeg-full)/bin" >> "$GITHUB_PATH"
+          export PATH="$(brew --prefix ffmpeg-full)/bin:$PATH"
+          ffmpeg -encoders | grep libvorbis
 
       - name: Install ffmpeg (Windows)
         if: runner.os == 'Windows'
