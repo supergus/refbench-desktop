@@ -2,7 +2,9 @@
 resolver = "2"
 members = [
     "crates/refbench-dsp",
+    "crates/refbench-core",
     "crates/refbench-cli",
+    "crates/refbench-app",
 ]
 
 [workspace.package]

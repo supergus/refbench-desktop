@@ -34,23 +34,28 @@ Read these entry points first:
 | Measure | `crates/refbench-dsp/src/analyze.rs` | `analyze_file`, `prepare_file` |
 | Pipeline | `crates/refbench-dsp/src/pipeline.rs` | `AnalysisPipeline::analyze_file` |
 | Schema | `schemas/track-vector.schema.json` and `crates/refbench-dsp/src/vector.rs` | TrackVector structs |
+| Shared core | `crates/refbench-core/src/lib.rs` | config, OAuth, reports, DSP job, vector-only sync |
 | CLI | `crates/refbench-cli/src/main.rs` | `analyze --sync`, `login`, `mcp` |
-| Sync payload | `crates/refbench-cli/src/sync.rs` | `build_sync_payload`, `upload`, `basename_only`, `payload_has_audio_bytes` |
-| HTTP | `crates/refbench-cli/src/api.rs` | `request`, `send`, `bearer_token` |
-| OAuth | `crates/refbench-cli/src/oauth.rs` | `login`, `generate_pkce`, `pkce_s256`, `register_client`, `exchange_code` |
-| Credentials | `crates/refbench-cli/src/config.rs` | `config_path`, `save_oauth`, `DEFAULT_API_URL`, `DEFAULT_MCP_URL` |
+| Native GUI | `crates/refbench-app/src/main.rs` | `eframe` + glow window; no WebView, no JavaScript |
+| GUI drop logic | `crates/refbench-app/src/drop.rs` | folder scan, mix heuristic, stem promotion |
+| Sync payload | `crates/refbench-core/src/sync.rs` | `build_sync_payload`, `upload`, `basename_only`, `payload_has_audio_bytes` |
+| HTTP | `crates/refbench-core/src/api.rs` | `request`, `send`, `bearer_token` |
+| OAuth | `crates/refbench-core/src/oauth.rs` | `login`, `login_with`, `generate_pkce`, `pkce_s256`, `register_client`, `exchange_code` |
+| Credentials | `crates/refbench-core/src/config.rs` | `config_path`, `save_oauth`, `DEFAULT_API_URL`, `DEFAULT_MCP_URL` |
 | Local MCP | `crates/refbench-cli/src/mcp.rs` | `compare_bounce`, `api::request` call sites |
-| Local reports | `crates/refbench-cli/src/report.rs` | `write_reports` |
-| macOS app wrapper | `packaging/macos/RefBenchLauncher.swift` | `handOffToTerminal`, `writeCommandFile`, `openInTerminal` |
-| macOS bundle metadata | `packaging/macos/Info.plist` | `CFBundleDocumentTypes`, `CFBundleIdentifier` |
-| macOS bundle build | `packaging/macos/build_app_bundle.sh` | `swiftc`, optional `codesign` |
+| Local reports | `crates/refbench-core/src/report.rs` | `write_reports` |
+| Analyze job | `crates/refbench-core/src/job.rs` | `run_analyze_job` |
+| macOS app wrapper | `packaging/macos/RefBenchLauncher.swift` | CLI-only Terminal handoff; unused when bundling `refbench-app` |
+| macOS bundle metadata | `packaging/macos/Info.plist` | `CFBundleDocumentTypes`, `public.folder`, `CFBundleIdentifier` |
+| macOS bundle build | `packaging/macos/build_app_bundle.sh` | GUI bundle by default, optional `--cli` launcher, optional `codesign` |
 
 Suggested first commands from the repository root:
 
 ```bash
-rg -n "ureq::" crates/refbench-cli
+rg -n "ureq::" crates/refbench-core crates/refbench-cli crates/refbench-app
 rg -n "measurements/sync|client_secret|telemetry|analytics" crates schemas
-rg -n "pcm|waveform|audio_bytes" crates/refbench-cli/src/sync.rs schemas/track-vector.schema.json
+rg -n "pcm|waveform|audio_bytes" crates/refbench-core/src/sync.rs schemas/track-vector.schema.json
+rg -n "WebView|wry|javascript|WKWebView" crates/refbench-app
 rg -n "URLSession|NWConnection|import Network|CFNetwork" packaging/macos
 cargo test --workspace
 ```
@@ -62,8 +67,8 @@ cargo test --workspace
 Confirm the binary only talks to the configured API and MCP hosts, with no hidden telemetry or audio upload.
 
 1. Search `crates/` for `ureq::`, `reqwest`, `hyper`, and raw sockets used as clients.
-2. Catalog, compare, similar, corridor, ingest, whoami, and sync traffic goes through `api::request` / `send` in `crates/refbench-cli/src/api.rs`. The URL is `{config.api_url}{path}`. The default `api_url` is `https://api.refbench.app` (`DEFAULT_API_URL` in `config.rs`).
-3. OAuth traffic is in `crates/refbench-cli/src/oauth.rs`:
+2. Catalog, compare, similar, corridor, ingest, whoami, and sync traffic goes through `api::request` / `send` in `crates/refbench-core/src/api.rs`. The URL is `{config.api_url}{path}`. The default `api_url` is `https://api.refbench.app` (`DEFAULT_API_URL` in `config.rs`).
+3. OAuth traffic is in `crates/refbench-core/src/oauth.rs`:
    - `POST {mcp_url}/oauth/register`
    - browser navigation to `{mcp_url}/oauth/authorize?...&code_challenge_method=S256`
    - `POST {mcp_url}/oauth/token` for code exchange and refresh
@@ -86,7 +91,7 @@ MCP call sites that POST JSON to the API (`crates/refbench-cli/src/mcp.rs`):
 
 Confirm that what leaves the machine is measurement JSON.
 
-`--sync` (`crates/refbench-cli/src/main.rs` → `sync::upload`):
+`--sync` (`crates/refbench-cli/src/main.rs` → `refbench_core::sync::upload`) and the GUI **Analyze & Sync** path (`crates/refbench-app` → `run_analyze_job` → `upload_measured`):
 
 - Measures locally with `analyze_file`.
 - Optional `--stems` are measured locally in `measure_stems` and become `{name, role, vector}` objects. Stem audio paths stay on the machine.
@@ -112,7 +117,7 @@ Local `write_reports` writes `.refbench.json` and `.refbench.txt` beside the bou
 
 Confirm credentials stay in the user's config file and that the public client has no embedded secret.
 
-From `crates/refbench-cli/src/config.rs`:
+From `crates/refbench-core/src/config.rs`:
 
 - Path: `~/.refbench/config.toml`, or `$REFBENCH_HOME/config.toml`, using `HOME` or `USERPROFILE`
 - Fields may include `api_key`, `oauth_access_token`, `oauth_refresh_token`, `oauth_expires_at`, `oauth_client_id`, `oauth_redirect_uri`, `email`, `auto_sync`, `api_url`, `mcp_url`
@@ -120,7 +125,7 @@ From `crates/refbench-cli/src/config.rs`:
 - `describe` prints `api_key: stored|missing` and `oauth: stored|missing`, never the secret values
 - `refbench logout` clears OAuth tokens through `clear_oauth`
 
-From `crates/refbench-cli/src/oauth.rs`:
+From `crates/refbench-core/src/oauth.rs`:
 
 - `register_client` sends `"token_endpoint_auth_method": "none"`
 - token exchange sends `client_id` and `code_verifier`
@@ -130,17 +135,27 @@ From `crates/refbench-cli/src/oauth.rs`:
 
 `refbench login` is the public-client OAuth 2.1 PKCE flow. An API key remains optional for catalog calls.
 
+### Native GUI (`crates/refbench-app`)
+
+Confirm the desktop window is 100% Rust with zero WebView/JS and uses the same local-only DSP + vector-only sync path as the CLI.
+
+1. Read `crates/refbench-app/src/main.rs` and `src/app.rs`. The window is `eframe` with the glow OpenGL renderer. There is no WebView, no JavaScript runtime, and no second HTTP stack.
+2. Confirm analysis calls `refbench_core::run_analyze_job`, which measures with `refbench-dsp` and writes local `.txt` / `.json` reports.
+3. Confirm sync, when enabled, calls `refbench_core::sync::upload_measured` and still posts only compact TrackVector JSON.
+4. Confirm OAuth uses `oauth::login_with` (PKCE loopback). Login runs on a background thread and can be cancelled.
+5. Search `crates/refbench-app` for `WebView`, `wry`, `javascript`, `telemetry`, and `analytics`. A correct tree has none of those.
+
 ### macOS RefBench.app wrapper
 
-Confirm the Finder drag-and-drop bundle is a local launcher around the same `refbench` binary.
+Confirm the default Finder bundle is the native GUI, and that the optional CLI launcher stays local.
 
-1. Read `packaging/macos/RefBenchLauncher.swift`. It should import AppKit and Foundation only.
-2. Confirm it has no `URLSession`, `NWConnection`, `Network`, `CFNetwork`, sockets, or HTTP calls.
-3. Confirm it locates `RefBench.app/Contents/MacOS/refbench` from `Bundle.main.executableURL` and passes dropped local file paths to that binary.
-4. Confirm `packaging/macos/Info.plist` declares `app.refbench.desktop` and WAV / AIFF / FLAC document types with role `Viewer`.
-5. Confirm `packaging/macos/build_app_bundle.sh` compiles the Swift launcher, copies the CLI into the bundle, and optionally codesigns with hardened runtime. The script itself makes no network calls.
+1. Confirm `packaging/macos/build_app_bundle.sh` defaults to copying `refbench-app` into `RefBench.app` with no Terminal `.command` wrapper.
+2. Read `packaging/macos/RefBenchLauncher.swift`. It is only used with `--cli`. It should import AppKit and Foundation only.
+3. Confirm the Swift launcher has no `URLSession`, `NWConnection`, `Network`, `CFNetwork`, sockets, or HTTP calls.
+4. Confirm `packaging/macos/Info.plist` declares `app.refbench.desktop`, WAV / AIFF / FLAC document types, and `public.folder`, all with role `Viewer`.
+5. Confirm the build script optionally codesigns with hardened runtime. The script itself makes no network calls.
 
-The wrapper opens Terminal with a temporary `.command` file. Analysis, login, and any later `--sync` still happen inside `refbench`, which is audited in the sections above.
+The optional CLI wrapper opens Terminal with a temporary `.command` file. Analysis, login, and any later `--sync` still happen inside `refbench` / `refbench-core`, which is audited in the sections above.
 
 ### Binary provenance
 
@@ -177,5 +192,6 @@ Treat the audit as failed if you find any of the following in this repository:
 - a TrackVector field that stores samples, a phase spectrum, or an invertible STFT
 - sync that sends a directory path instead of a basename `source_filename`
 - a macOS launcher that imports a networking library, makes a network call, or sends dropped audio anywhere except the bundled `refbench` binary
+- a GUI that embeds a WebView, ships JavaScript, or uploads audio instead of the compact TrackVector
 
 Local report files and `~/.refbench/config.toml` are expected on the engineer's machine. They are not evidence of an audio upload.

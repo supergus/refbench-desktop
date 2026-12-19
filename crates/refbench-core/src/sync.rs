@@ -1,0 +1,344 @@
+//! Upload compact local TrackVector measurements. Audio never leaves this machine.
+
+use std::path::{Path, PathBuf};
+
+use refbench_dsp::{analyze_file, Detail};
+use serde_json::{json, Value};
+
+use crate::api;
+use crate::config::{self, Config};
+use crate::oauth;
+
+const PROJECTS_URL: &str = "https://refbench.app/projects/";
+const STEM_ROLES: &[&str] = &["drums", "bass", "vocals", "keys", "guitars", "fx", "other"];
+
+pub struct SyncRequest<'a> {
+    pub source: &'a Path,
+    pub vector: &'a Value,
+    pub project_title: Option<&'a str>,
+    pub label: Option<&'a str>,
+    pub stems: &'a [PathBuf],
+    pub stem_integrity: Option<&'a Value>,
+}
+
+pub fn basename_only(path: &Path) -> String {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .map(|name| name.replace('\\', "/"))
+        .map(|name| name.rsplit('/').next().unwrap_or(name.as_str()).to_string())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "bounce".to_string())
+}
+
+pub fn infer_stem_role(name: &str) -> &'static str {
+    let lowered = name.to_ascii_lowercase();
+    for role in STEM_ROLES {
+        if *role != "other" && lowered.contains(role) {
+            return role;
+        }
+    }
+    if lowered.contains("vocal") || lowered.contains("vox") {
+        return "vocals";
+    }
+    if lowered.contains("guitar") || lowered.contains("gtr") {
+        return "guitars";
+    }
+    if lowered.contains("drum") || lowered.contains("kick") || lowered.contains("snare") {
+        return "drums";
+    }
+    if lowered.contains("key") || lowered.contains("piano") || lowered.contains("synth") {
+        return "keys";
+    }
+    "other"
+}
+
+pub fn stem_name(path: &Path) -> String {
+    path.file_stem()
+        .and_then(|stem| stem.to_str())
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or("stem")
+        .to_string()
+}
+
+pub fn measure_stems(stems: &[PathBuf], bounce: &Value) -> Result<Vec<Value>, String> {
+    if stems.is_empty() {
+        return Ok(Vec::new());
+    }
+    let gain = bounce["normalization"]["applied_gain_db"]
+        .as_f64()
+        .ok_or_else(|| {
+            "bounce has no applied_gain_db, so stems cannot share its scale".to_string()
+        })?;
+    let mut payload = Vec::new();
+    for path in stems {
+        let name = stem_name(path);
+        let role = infer_stem_role(&name);
+        let vector =
+            analyze_file(path, Detail::Compact, Some(gain)).map_err(|err| err.to_string())?;
+        payload.push(json!({
+            "name": name,
+            "role": role,
+            "vector": vector,
+        }));
+    }
+    Ok(payload)
+}
+
+pub fn build_sync_payload(
+    source: &Path,
+    vector: &Value,
+    project_title: Option<&str>,
+    label: Option<&str>,
+    bus_stems: Option<&[Value]>,
+    stem_integrity: Option<&Value>,
+) -> Value {
+    let mut body = json!({
+        "vector": vector,
+        "source_filename": basename_only(source),
+    });
+    if let Some(title) = project_title
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        body["project_title"] = json!(title);
+    }
+    if let Some(label) = label.map(str::trim).filter(|value| !value.is_empty()) {
+        body["label"] = json!(label);
+    }
+    if let Some(stems) = bus_stems.filter(|items| !items.is_empty()) {
+        body["bus_stems"] = json!(stems);
+    }
+    if let Some(integrity) = stem_integrity {
+        body["stem_integrity"] = integrity.clone();
+    }
+    body
+}
+
+pub fn payload_has_audio_bytes(payload: &Value) -> bool {
+    contains_audio(payload)
+}
+
+pub fn sync_summary(response: &Value) -> String {
+    let title = response["project"]["title"]
+        .as_str()
+        .unwrap_or("Untitled track");
+    let rev = response["revision"]["rev_number"]
+        .as_i64()
+        .or_else(|| response["revision"]["label"].as_str().and_then(parse_rev))
+        .unwrap_or(1);
+    format!("Synced {title} v{rev} {PROJECTS_URL}")
+}
+
+pub fn stem_entry(path: &Path, vector: &Value) -> Value {
+    let name = stem_name(path);
+    let role = infer_stem_role(&name);
+    json!({
+        "name": name,
+        "role": role,
+        "vector": vector,
+    })
+}
+
+pub fn upload(request: SyncRequest<'_>) -> Result<String, String> {
+    let stems = measure_stems(request.stems, request.vector)?;
+    upload_measured(
+        request.source,
+        request.vector,
+        request.project_title,
+        request.label,
+        &stems,
+        request.stem_integrity,
+    )
+}
+
+/// Upload already-measured mix and stem vectors. Audio paths stay local.
+pub fn upload_measured(
+    source: &Path,
+    vector: &Value,
+    project_title: Option<&str>,
+    label: Option<&str>,
+    stems: &[Value],
+    stem_integrity: Option<&Value>,
+) -> Result<String, String> {
+    let mut config = config::load();
+    oauth::ensure_fresh_token(&mut config)?;
+    let payload = build_sync_payload(
+        source,
+        vector,
+        project_title,
+        label,
+        Some(stems),
+        stem_integrity,
+    );
+    if payload_has_audio_bytes(&payload) {
+        return Err("sync payload unexpectedly contained audio data".into());
+    }
+    let filename = payload["source_filename"].as_str().unwrap_or("");
+    if filename.contains('/') || filename.contains('\\') {
+        return Err("sync source_filename must be a basename".into());
+    }
+    let response = api::request(
+        &config,
+        "POST",
+        "/v1/measurements/sync",
+        &[],
+        Some(&payload),
+    )?;
+    Ok(sync_summary(&response))
+}
+
+pub fn should_sync(explicit: bool, no_sync: bool, config: &Config) -> bool {
+    if no_sync {
+        return false;
+    }
+    explicit || (config.auto_sync == Some(true) && config::signed_in(config))
+}
+
+/// Drag-and-drop uploads when the user is signed in, unless `auto_sync = false`
+/// or `--no-sync` was passed. `--sync` still forces an upload.
+pub fn should_sync_drop(
+    explicit: bool,
+    no_sync: bool,
+    signed_in: bool,
+    auto_sync: Option<bool>,
+) -> bool {
+    if no_sync {
+        return false;
+    }
+    if explicit {
+        return true;
+    }
+    signed_in && auto_sync != Some(false)
+}
+
+fn parse_rev(label: &str) -> Option<i64> {
+    label.strip_prefix('v')?.parse().ok()
+}
+
+fn contains_audio(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => map.iter().any(|(key, child)| {
+            let lowered = key.to_ascii_lowercase();
+            matches!(
+                lowered.as_str(),
+                "pcm"
+                    | "audio"
+                    | "audio_bytes"
+                    | "audio_url"
+                    | "waveform"
+                    | "wav"
+                    | "flac"
+                    | "raw_audio"
+                    | "file_bytes"
+                    | "signal"
+            ) || (lowered == "samples" && child.is_array())
+                || contains_audio(child)
+        }),
+        Value::Array(items) => items.iter().any(contains_audio),
+        Value::String(text) => looks_like_audio_url(text),
+        _ => false,
+    }
+}
+
+fn looks_like_audio_url(value: &str) -> bool {
+    let lowered = value.to_ascii_lowercase();
+    (lowered.starts_with("http://")
+        || lowered.starts_with("https://")
+        || lowered.starts_with("file://"))
+        && [".wav", ".flac", ".aiff", ".mp3", ".m4a", ".ogg", ".caf"]
+            .iter()
+            .any(|suffix| lowered.contains(suffix))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::path::Path;
+
+    fn compact_vector() -> Value {
+        json!({
+            "schema_version": "1.0.0",
+            "dsp_version": "1.0.0",
+            "detail": "compact",
+            "input": {"samples": 48000, "sample_rate": 48000, "channels": 2},
+            "loudness": {"integrated_lufs": -14.0},
+            "normalization": {"mode": "self_minus14_lufs", "applied_gain_db": 0.0},
+            "spectrum": {"bands": []},
+            "stereo": {},
+            "notes": []
+        })
+    }
+
+    #[test]
+    fn sync_payload_uses_basename_and_contains_no_audio_bytes() {
+        let source = Path::new("/Users/mixer/My Mixes/night-bus-final.wav");
+        let vector = compact_vector();
+        let payload = build_sync_payload(source, &vector, Some("Night Bus"), Some("print"), None, None);
+        let encoded = serde_json::to_vec(&payload).unwrap();
+        assert_eq!(payload["source_filename"], "night-bus-final.wav");
+        assert_eq!(payload["project_title"], "Night Bus");
+        assert_eq!(payload["label"], "print");
+        assert!(payload.get("audio").is_none());
+        assert!(payload.get("pcm").is_none());
+        assert!(!payload_has_audio_bytes(&payload));
+        assert!(!encoded.windows(4).any(|window| window == b"RIFF"));
+        assert!(!String::from_utf8_lossy(&encoded).contains("/Users/mixer"));
+        assert!(
+            encoded.len() < 8_192,
+            "compact payload was {} bytes",
+            encoded.len()
+        );
+        let windows = Path::new(r"C:\Users\Chris\My Mixes\bounce.WAV");
+        assert_eq!(basename_only(windows), "bounce.WAV");
+    }
+
+    #[test]
+    fn sync_summary_prints_title_revision_and_projects_url() {
+        let summary = sync_summary(&json!({
+            "project": {"title": "Night Bus"},
+            "revision": {"rev_number": 2, "label": "v2"}
+        }));
+        assert_eq!(
+            summary,
+            "Synced Night Bus v2 https://refbench.app/projects/"
+        );
+    }
+
+    #[test]
+    fn drag_and_drop_auto_sync_decision_covers_signed_in_opt_out_and_signed_out() {
+        assert!(should_sync_drop(false, false, true, None));
+        assert!(should_sync_drop(false, false, true, Some(true)));
+        assert!(!should_sync_drop(false, false, true, Some(false)));
+        assert!(!should_sync_drop(false, true, true, None));
+        assert!(!should_sync_drop(true, true, true, None));
+        assert!(!should_sync_drop(false, false, false, None));
+        assert!(!should_sync_drop(false, false, false, Some(true)));
+        assert!(should_sync_drop(true, false, false, None));
+    }
+
+    #[test]
+    fn cli_analyze_sync_still_requires_explicit_flag_or_auto_sync_true() {
+        let mut config = crate::config::Config {
+            api_url: "https://api.refbench.app".into(),
+            api_key: None,
+            mcp_url: "https://mcp.refbench.app".into(),
+            oauth_access_token: Some("rbo_access".into()),
+            oauth_refresh_token: None,
+            oauth_expires_at: None,
+            oauth_client_id: None,
+            oauth_redirect_uri: None,
+            email: Some("mixer@example.com".into()),
+            auto_sync: None,
+            path: std::path::PathBuf::from("/tmp/refbench-config.toml"),
+        };
+        assert!(!should_sync(false, false, &config));
+        assert!(should_sync(true, false, &config));
+        assert!(!should_sync(true, true, &config));
+        config.auto_sync = Some(true);
+        assert!(should_sync(false, false, &config));
+        assert!(!should_sync(false, true, &config));
+        config.auto_sync = Some(false);
+        assert!(!should_sync(false, false, &config));
+    }
+}

@@ -533,8 +533,17 @@ fn analyze_one(file: &Path, detail: Detail, opts: &AnalyzeOpts<'_>) -> Result<()
         println!("Analyzing {}...", file.display());
         io::stdout().flush().ok();
     }
-    let document =
+    let vector =
         analyze_file(file, detail, opts.gain_override_db).map_err(|err| err.to_string())?;
+    let stem_integrity = if opts.stems.is_empty() {
+        None
+    } else {
+        Some(refbench_core::job::measure_stem_integrity(file, opts.stems)?)
+    };
+    let mut document = vector.clone();
+    if let Some(integrity) = &stem_integrity {
+        document["stem_integrity"] = integrity.clone();
+    }
     let written = report::write_reports(file, &document, opts.out_dir)?;
     if opts.json_only {
         println!(
@@ -554,10 +563,11 @@ fn analyze_one(file: &Path, detail: Detail, opts: &AnalyzeOpts<'_>) -> Result<()
     if do_sync {
         match sync::upload(sync::SyncRequest {
             source: file,
-            vector: &document,
+            vector: &vector,
             project_title: opts.project,
             label: opts.label,
             stems: opts.stems,
+            stem_integrity: stem_integrity.as_ref(),
         }) {
             Ok(summary) => {
                 if opts.json_only {

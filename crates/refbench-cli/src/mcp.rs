@@ -4,7 +4,7 @@
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::Path;
 
-use refbench_dsp::{analyze_file, Detail};
+use refbench_dsp::{analyze_file, analyze_stem_integrity, decode_buffer, Detail};
 use serde_json::{json, Value};
 
 use crate::api;
@@ -305,6 +305,8 @@ fn compare_bounce(arguments: &Value) -> Result<Value, String> {
                 "bounce has no applied_gain_db, so stems cannot share its scale".to_string()
             })?;
             let mut payload = Vec::new();
+            let mut decoded = Vec::new();
+            let mix = decode_buffer(Path::new(&bounce_path)).map_err(|err| err.to_string())?;
             for stem in stems {
                 let name = stem["name"].as_str().unwrap_or("").to_string();
                 let role = stem["role"].as_str().unwrap_or("").to_string();
@@ -314,9 +316,12 @@ fn compare_bounce(arguments: &Value) -> Result<Value, String> {
                 }
                 let vector = analyze_file(Path::new(path), Detail::Compact, Some(gain))
                     .map_err(|err| err.to_string())?;
+                let buffer = decode_buffer(Path::new(path)).map_err(|err| err.to_string())?;
+                decoded.push((name.clone(), buffer));
                 payload.push(json!({ "name": name, "role": role, "vector": vector }));
             }
             body["bus_stems"] = json!(payload);
+            body["stem_integrity"] = analyze_stem_integrity(&mix, &decoded).to_json();
         }
     }
     api::request(&config, "POST", "/v1/compare", &[], Some(&body))

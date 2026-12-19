@@ -1,0 +1,14 @@
+//! Headless GUI logic for the RefBench desktop app.
+//!
+//! Drop assignment, mix detection, and job-state transitions live here so
+//! `cargo test --workspace` can run without a display server.
+
+pub mod drop;
+pub mod job_state;
+pub mod theme;
+
+pub use drop::{
+    default_project_title, detect_main_mix_index, expand_dropped_paths, is_gui_audio_path,
+    scan_folder, SessionFiles,
+};
+pub use job_state::{AnalyzeState, LoginState};

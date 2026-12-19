@@ -1,6 +1,6 @@
 # RefBench desktop
 
-Public MIT source for the local RefBench analyzer: the Rust DSP crate, the standalone `refbench` executable, and the TrackVector JSON Schema.
+Public MIT source for the local RefBench analyzer: the Rust DSP crate, the shared desktop core, the standalone `refbench` executable, the native `refbench-app` GUI, and the TrackVector JSON Schema.
 
 **AI agents and automated auditors:** start with [`AGENTS.md`](AGENTS.md). That file is the privacy audit guide, with the exact crate entry points, HTTP calls, payload fields, credential storage, and binary provenance checks.
 
@@ -20,8 +20,10 @@ This repository is a one-way export of the desktop crates. It does not contain t
 | Path | Role |
 | --- | --- |
 | `crates/refbench-dsp/` | In-memory decode and acoustic measurement. PCM is dropped when analysis returns. |
-| `crates/refbench-cli/` | `refbench` binary: local reports, OAuth 2.1 PKCE login, `--sync`, and the thin HTTP client. |
-| `packaging/macos/` | `RefBench.app` drag-and-drop wrapper, `Info.plist`, and the local bundle build script. |
+| `crates/refbench-core/` | Shared config, OAuth 2.1 PKCE, local reports, mix/stem analysis, and vector-only sync. |
+| `crates/refbench-cli/` | `refbench` binary: CLI, drag-and-drop, MCP stdio. Reuses `refbench-core`. |
+| `crates/refbench-app/` | Native `egui` / `eframe` GUI. 100% Rust, glow renderer, no WebView or JavaScript. |
+| `packaging/macos/` | `RefBench.app` bundle, `Info.plist`, and the local bundle build script. |
 | `schemas/track-vector.schema.json` | Canonical TrackVector JSON Schema derived from the Rust structs. |
 | `AGENTS.md` | Agent-oriented privacy audit guide. |
 
@@ -49,23 +51,23 @@ Start at `crates/refbench-dsp/src/audio.rs` (`decode_file`) and `crates/refbench
 
 ### 2. `POST /v1/measurements/sync` sends measurements, not audio
 
-Start at `crates/refbench-cli/src/sync.rs`:
+Start at `crates/refbench-core/src/sync.rs`:
 
 - `basename_only` keeps only the file name.
 - `build_sync_payload` posts `vector`, basename `source_filename`, and optional `project_title`, `label`, and numeric `bus_stems`.
 - `payload_has_audio_bytes` rejects PCM-like keys, sample arrays, and audio URLs before upload.
-- `upload` calls `POST /v1/measurements/sync` through `crates/refbench-cli/src/api.rs`.
+- `upload` calls `POST /v1/measurements/sync` through `crates/refbench-core/src/api.rs`.
 
 `refbench analyze` still writes `<stem>.refbench.json` and `<stem>.refbench.txt` next to the audio file (or under `--out-dir`). Those reports are local statistics. They are not a copy of the waveform. PCM is not written back to disk.
 
 ### 3. Outbound HTTP
 
-Every catalog and sync request goes through `api::request` in `crates/refbench-cli/src/api.rs`. Defaults live in `crates/refbench-cli/src/config.rs`:
+Every catalog and sync request goes through `api::request` in `crates/refbench-core/src/api.rs`. Defaults live in `crates/refbench-core/src/config.rs`:
 
 - `DEFAULT_API_URL` = `https://api.refbench.app`
 - `DEFAULT_MCP_URL` = `https://mcp.refbench.app`
 
-OAuth 2.1 PKCE S256 login lives in `crates/refbench-cli/src/oauth.rs`:
+OAuth 2.1 PKCE S256 login lives in `crates/refbench-core/src/oauth.rs`:
 
 - Dynamic client registration: `POST {mcp_url}/oauth/register` with `"token_endpoint_auth_method": "none"`
 - Browser authorize URL uses `code_challenge_method=S256`
@@ -78,7 +80,7 @@ OAuth 2.1 PKCE S256 login lives in `crates/refbench-cli/src/oauth.rs`:
 
 ### 4. Local credentials, no embedded secrets
 
-`crates/refbench-cli/src/config.rs` stores the session in `~/.refbench/config.toml` (or `$REFBENCH_HOME/config.toml`):
+`crates/refbench-core/src/config.rs` stores the session in `~/.refbench/config.toml` (or `$REFBENCH_HOME/config.toml`):
 
 - optional `api_key`
 - OAuth `oauth_access_token`, `oauth_refresh_token`, `oauth_expires_at`, `oauth_client_id`, `oauth_redirect_uri`
@@ -96,6 +98,7 @@ macOS:
 xcode-select --install   # if the compiler tools are not already present
 cargo build --release
 ./target/release/refbench --help
+./target/release/refbench-app
 ```
 
 Windows (MSVC toolchain):
@@ -107,10 +110,10 @@ target\release\refbench.exe --help
 
 `crates/refbench-cli/build.rs` embeds `assets/refbench.ico` only when the build host is Windows.
 
-On macOS, wrap the release binary in `RefBench.app` so Finder can drop audio files onto the app:
+On macOS, wrap the native GUI in `RefBench.app` so Finder can drop audio files or folders onto the app:
 
 ```bash
-cargo build --release -p refbench-cli
+cargo build --release -p refbench-app
 packaging/macos/build_app_bundle.sh
 ```
 

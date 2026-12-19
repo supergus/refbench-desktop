@@ -1,6 +1,8 @@
 # RefBench.app for macOS
 
-Finder cannot drop audio files onto a bare Unix `refbench` binary. `RefBench.app` is a small AppKit wrapper that accepts double-click, Open With, and drag-and-drop, then opens Terminal on the bundled CLI.
+The default bundle is the native `refbench-app` GUI. It is pure Rust (`egui` / `eframe` with the glow renderer), with no WebView and no JavaScript. Audio stays on the machine. Double-click, Open With, folder drop, and file drop all land in that window.
+
+`RefBenchLauncher.swift` remains available for a CLI-only bundle (`--cli`). That AppKit wrapper accepts double-click, Open With, and drag-and-drop, then opens Terminal on the bundled `refbench` binary.
 
 The launcher source is [`RefBenchLauncher.swift`](RefBenchLauncher.swift). It locates `RefBench.app/Contents/MacOS/refbench`, shell-quotes dropped paths, writes a temporary `.command` file, and opens that file with Terminal. It imports AppKit and Foundation only.
 
@@ -11,9 +13,16 @@ On Windows, drag-and-drop pauses with `Press Enter to close...`. On macOS the CL
 From the repository root on macOS, with Xcode or the Command Line Tools installed:
 
 ```bash
-cargo build --release -p refbench-cli
+cargo build --release -p refbench-app
 packaging/macos/build_app_bundle.sh
 open dist/macos/RefBench.app
+```
+
+CLI-only wrapper:
+
+```bash
+cargo build --release -p refbench-cli
+packaging/macos/build_app_bundle.sh --cli target/release/refbench
 ```
 
 Useful flags:
@@ -27,7 +36,7 @@ packaging/macos/build_app_bundle.sh --out /tmp/refbench-app --zip
 
 `--arch universal` builds a universal launcher. Pass a universal `refbench` binary with `--cli` (for example after `lipo -create` of arm64 and x86_64 release builds).
 
-Drop a `.wav`, `.aiff`, or `.flac` file onto `RefBench.app`, or double-click the app to open the sign-in screen.
+Drop a `.wav`, `.aiff`, or `.flac` file, several stems, or a folder onto `RefBench.app`, or double-click the app to open the GUI.
 
 ## Sign and notarize
 
@@ -39,7 +48,7 @@ packaging/macos/build_app_bundle.sh \
   --zip
 ```
 
-That signs the inner `refbench` binary, then `RefBenchLauncher`, then `RefBench.app`, each with `--options runtime --timestamp`.
+That signs the inner GUI binary (or the CLI plus `RefBenchLauncher`), then `RefBench.app`, each with `--options runtime --timestamp`.
 
 Submit, wait, and staple:
 
