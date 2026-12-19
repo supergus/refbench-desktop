@@ -28,6 +28,15 @@ This repository is a one-way export of the desktop crates. It does not contain t
 
 Use this section to verify the claims yourself. Prefer reading the source over trusting this README.
 
+- **Your audio stays on your machine and is decoded only in memory.** Raw audio buffers are dropped as soon as measurement finishes, and no waveform, audio bytes, phase data, or invertible audio spectra are stored or written back to disk.
+- **Syncing sends only small numeric measurements, never audio.** When you opt into `--sync` (or `auto_sync`), the app uploads only the ~5 KB numeric TrackVector JSON and the file's basename—never your folder path or audio bytes, which a pre-upload guard actively rejects.
+- **No telemetry, analytics, or third-party trackers.** A stock build talks only to `https://api.refbench.app` and `https://mcp.refbench.app`, using standard OAuth 2.1 PKCE for sign-in.
+- **No embedded secrets, and credentials stay local.** Your session tokens live only in your local `~/.refbench/config.toml` (written with `0o600` permissions on Unix) and are never printed by `refbench config`.
+- **You can build the exact executable yourself.** Everything needed to compile and test `refbench` on macOS or Windows is in this repo using Rust 1.83 or newer.
+- **Published binaries are cryptographically verifiable.** GitHub Releases include `SHA256SUMS.txt` and GitHub artifact attestations so you can verify a downloaded binary was built directly from this public source.
+
+Here is how to verify each claim in the source:
+
 ### 1. Audio decode stays in memory
 
 Start at `crates/refbench-dsp/src/audio.rs` (`decode_file`) and `crates/refbench-dsp/src/analyze.rs` (`analyze_file`, `prepare_file`).
