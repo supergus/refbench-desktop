@@ -29,7 +29,8 @@ pub struct Config {
     pub oauth_client_id: Option<String>,
     pub oauth_redirect_uri: Option<String>,
     pub email: Option<String>,
-    pub auto_sync: bool,
+    /// Raw `auto_sync` from the config file. `None` means the key was omitted.
+    pub auto_sync: Option<bool>,
     pub path: PathBuf,
 }
 
@@ -234,7 +235,7 @@ fn resolve(path: PathBuf, file: FileConfig) -> Config {
         oauth_client_id: file.oauth_client_id.filter(|value| !value.is_empty()),
         oauth_redirect_uri: file.oauth_redirect_uri.filter(|value| !value.is_empty()),
         email: file.email.filter(|value| !value.is_empty()),
-        auto_sync: file.auto_sync.unwrap_or(false),
+        auto_sync: file.auto_sync,
         path,
     }
 }
@@ -297,6 +298,11 @@ pub fn describe(config: &Config) -> String {
         "missing"
     };
     let email = config.email.as_deref().unwrap_or("none");
+    let auto_sync = match config.auto_sync {
+        Some(true) => "true",
+        Some(false) => "false",
+        None => "unset",
+    };
     format!(
         "api_url: {}\nmcp_url: {}\napi_key_path: {}\napi_key: {}\noauth: {}\nemail: {}\nauto_sync: {}\n",
         config.api_url,
@@ -305,7 +311,7 @@ pub fn describe(config: &Config) -> String {
         key,
         oauth,
         email,
-        config.auto_sync
+        auto_sync
     )
 }
 
@@ -318,6 +324,30 @@ pub fn logged_in(config: &Config) -> bool {
             .oauth_refresh_token
             .as_ref()
             .is_some_and(|value| !value.is_empty())
+}
+
+pub fn has_api_key(config: &Config) -> bool {
+    config
+        .api_key
+        .as_ref()
+        .is_some_and(|value| !value.is_empty())
+}
+
+pub fn signed_in(config: &Config) -> bool {
+    logged_in(config) || has_api_key(config)
+}
+
+pub fn status_line(config: &Config) -> String {
+    if logged_in(config) {
+        match config.email.as_deref() {
+            Some(email) => format!("Signed in as {email}"),
+            None => "Signed in".to_string(),
+        }
+    } else if has_api_key(config) {
+        "Signed in (API key)".to_string()
+    } else {
+        "Not signed in".to_string()
+    }
 }
 
 #[cfg(test)]

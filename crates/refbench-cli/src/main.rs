@@ -13,6 +13,7 @@ use refbench_dsp::{analyze_file, Detail};
 
 mod api;
 mod config;
+mod desktop;
 mod mcp;
 mod oauth;
 mod report;
@@ -49,6 +50,9 @@ enum Command {
         /// Upload the compact TrackVector to the signed-in account.
         #[arg(long)]
         sync: bool,
+        /// Skip upload even when auto-sync is enabled.
+        #[arg(long)]
+        no_sync: bool,
         /// Project title for --sync. Defaults to the file stem.
         #[arg(long)]
         project: Option<String>,
@@ -85,7 +89,9 @@ struct AnalyzeOpts<'a> {
     json_only: bool,
     out_dir: Option<&'a Path>,
     announce: bool,
+    drag: bool,
     sync: bool,
+    no_sync: bool,
     project: Option<&'a str>,
     label: Option<&'a str>,
     stems: &'a [PathBuf],
@@ -97,8 +103,7 @@ fn main() -> ExitCode {
     let empty = raw.is_empty();
     let drag = is_drag_drop(&raw);
     let code = if empty {
-        print_double_click_help();
-        0
+        run_double_click()
     } else if drag {
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_drag(&raw))) {
             Ok(Ok(code)) => code,
@@ -130,33 +135,124 @@ fn main() -> ExitCode {
             }
         }
     };
-    if empty || drag {
+    if drag {
         pause_for_windows(no_pause);
     }
     ExitCode::from(code)
 }
 
-fn print_double_click_help() {
-    println!(
-        "\
-RefBench measures a mix on this computer and writes a report next to the audio file.
-
-Drag a WAV, FLAC, AIFF, MP3, M4A, OGG, or CAF onto refbench.exe, or run one of these from a terminal:
-
-  refbench analyze path\\to\\mix.wav
-  refbench analyze path\\to\\mix.wav --detail fine
-  refbench analyze path\\to\\mix.wav --sync --project \"Night Bus\"
-  refbench login
-  refbench whoami
-  refbench mcp
-  refbench schema
-  refbench config
-
-WAV files from a DAW (RF64, Broadcast WAV, 24-bit and float), M4A
-(ALAC or AAC), Ogg Vorbis, and CAF are accepted. Other files, such as
-.txt or .pdf, are reported instead of closing the window."
+fn run_double_click() -> u8 {
+    let config = config::load();
+    let signed_in = config::signed_in(&config);
+    let binary = desktop::binary_name();
+    print!(
+        "{}",
+        desktop::launch_screen(&config, env!("CARGO_PKG_VERSION"), binary)
     );
     let _ = io::stdout().flush();
+
+    if !stdin_interactive() {
+        println!();
+        print!("{}", desktop::noninteractive_usage(binary));
+        let _ = io::stdout().flush();
+        return 0;
+    }
+
+    loop {
+        println!();
+        println!("{}", desktop::menu_prompt(signed_in));
+        let _ = io::stdout().flush();
+        let mut line = String::new();
+        match io::stdin().read_line(&mut line) {
+            Ok(0) | Err(_) => return 0,
+            Ok(_) => {}
+        }
+        match desktop::parse_menu_choice(&line, signed_in) {
+            desktop::MenuChoice::Close => return 0,
+            desktop::MenuChoice::Login => return finish_login(),
+            desktop::MenuChoice::Logout => return finish_logout(),
+            desktop::MenuChoice::Unknown => {
+                if signed_in {
+                    println!("Enter L, O, or press Enter to close.");
+                } else {
+                    println!("Enter L or press Enter to close.");
+                }
+            }
+        }
+    }
+}
+
+fn finish_login() -> u8 {
+    match oauth::login() {
+        Ok(config) => {
+            println!(
+                "{}",
+                desktop::login_confirmation(config.email.as_deref(), desktop::binary_name())
+            );
+            pause_before_close();
+            0
+        }
+        Err(err) => {
+            eprintln!("refbench: {err}");
+            pause_before_close();
+            1
+        }
+    }
+}
+
+fn finish_logout() -> u8 {
+    match oauth::logout() {
+        Ok(_) => {
+            println!("Signed out.");
+            pause_before_close();
+            0
+        }
+        Err(err) => {
+            eprintln!("refbench: {err}");
+            pause_before_close();
+            1
+        }
+    }
+}
+
+fn stdin_interactive() -> bool {
+    use std::io::IsTerminal;
+    if io::stdin().is_terminal() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        return windows_console_owned_by_this_process();
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+#[cfg(windows)]
+fn windows_console_owned_by_this_process() -> bool {
+    // Explorer double-click allocates a console used only by this process.
+    // GetConsoleProcessList then returns 1. A shared cmd.exe console returns 2+.
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetConsoleProcessList(process_list: *mut u32, process_count: u32) -> u32;
+    }
+    let mut pids = [0u32; 2];
+    let count = unsafe { GetConsoleProcessList(pids.as_mut_ptr(), pids.len() as u32) };
+    count == 1
+}
+
+fn pause_before_close() {
+    let _ = io::stdout().flush();
+    let _ = io::stderr().flush();
+    println!("Press Enter to close...");
+    let _ = io::stdout().flush();
+    let mut line = String::new();
+    match io::stdin().read_line(&mut line) {
+        Ok(0) | Err(_) => {}
+        Ok(_) => {}
+    }
 }
 
 fn panic_message(panic: &Box<dyn std::any::Any + Send>) -> String {
@@ -179,6 +275,7 @@ fn run(cli: Cli) -> Result<u8, String> {
             out_dir,
             no_pause: _,
             sync,
+            no_sync,
             project,
             label,
             stems,
@@ -189,7 +286,9 @@ fn run(cli: Cli) -> Result<u8, String> {
             json_only,
             out_dir: out_dir.as_deref(),
             announce: false,
+            drag: false,
             sync,
+            no_sync,
             project: project.as_deref(),
             label: label.as_deref(),
             stems: &stems,
@@ -309,6 +408,7 @@ fn run_drag(args: &[String]) -> Result<u8, String> {
     let mut json_only = false;
     let mut out_dir = None;
     let mut sync = false;
+    let mut no_sync = false;
     let mut project = None;
     let mut label = None;
     let mut stems = Vec::new();
@@ -320,6 +420,8 @@ fn run_drag(args: &[String]) -> Result<u8, String> {
             json_only = true;
         } else if arg == "--sync" {
             sync = true;
+        } else if arg == "--no-sync" {
+            no_sync = true;
         } else if let Some(value) = arg.strip_prefix("--detail=") {
             detail = value.to_string();
         } else if arg == "--detail" {
@@ -367,7 +469,9 @@ fn run_drag(args: &[String]) -> Result<u8, String> {
         json_only,
         out_dir: out_dir.as_deref(),
         announce: true,
+        drag: true,
         sync,
+        no_sync,
         project: project.as_deref(),
         label: label.as_deref(),
         stems: &stems,
@@ -426,7 +530,13 @@ fn analyze_one(file: &Path, detail: Detail, opts: &AnalyzeOpts<'_>) -> Result<()
         print!("{}", report::terminal_summary(file, &document, &written));
     }
     let config = config::load();
-    if sync::should_sync(opts.sync, &config) {
+    let signed_in = config::signed_in(&config);
+    let do_sync = if opts.drag {
+        sync::should_sync_drop(opts.sync, opts.no_sync, signed_in, config.auto_sync)
+    } else {
+        sync::should_sync(opts.sync, opts.no_sync, &config)
+    };
+    if do_sync {
         match sync::upload(sync::SyncRequest {
             source: file,
             vector: &document,
@@ -449,6 +559,8 @@ fn analyze_one(file: &Path, detail: Detail, opts: &AnalyzeOpts<'_>) -> Result<()
                 );
             }
         }
+    } else if opts.drag && !signed_in && !opts.json_only {
+        println!("{}", desktop::unsigned_drop_tip(desktop::binary_name()));
     }
     Ok(())
 }
@@ -528,7 +640,9 @@ mod tests {
                 json_only: false,
                 out_dir: None,
                 announce: false,
+                drag: false,
                 sync: false,
+                no_sync: false,
                 project: None,
                 label: None,
                 stems: &[],

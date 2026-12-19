@@ -152,15 +152,28 @@ pub fn upload(request: SyncRequest<'_>) -> Result<String, String> {
     Ok(sync_summary(&response))
 }
 
-pub fn should_sync(explicit: bool, config: &Config) -> bool {
-    explicit || (config.auto_sync && (config::logged_in(config) || has_api_key(config)))
+pub fn should_sync(explicit: bool, no_sync: bool, config: &Config) -> bool {
+    if no_sync {
+        return false;
+    }
+    explicit || (config.auto_sync == Some(true) && config::signed_in(config))
 }
 
-fn has_api_key(config: &Config) -> bool {
-    config
-        .api_key
-        .as_ref()
-        .is_some_and(|value| !value.is_empty())
+/// Drag-and-drop uploads when the user is signed in, unless `auto_sync = false`
+/// or `--no-sync` was passed. `--sync` still forces an upload.
+pub fn should_sync_drop(
+    explicit: bool,
+    no_sync: bool,
+    signed_in: bool,
+    auto_sync: Option<bool>,
+) -> bool {
+    if no_sync {
+        return false;
+    }
+    if explicit {
+        return true;
+    }
+    signed_in && auto_sync != Some(false)
 }
 
 fn parse_rev(label: &str) -> Option<i64> {
@@ -255,5 +268,42 @@ mod tests {
             summary,
             "Synced Night Bus v2 https://refbench.app/projects/"
         );
+    }
+
+    #[test]
+    fn drag_and_drop_auto_sync_decision_covers_signed_in_opt_out_and_signed_out() {
+        assert!(should_sync_drop(false, false, true, None));
+        assert!(should_sync_drop(false, false, true, Some(true)));
+        assert!(!should_sync_drop(false, false, true, Some(false)));
+        assert!(!should_sync_drop(false, true, true, None));
+        assert!(!should_sync_drop(true, true, true, None));
+        assert!(!should_sync_drop(false, false, false, None));
+        assert!(!should_sync_drop(false, false, false, Some(true)));
+        assert!(should_sync_drop(true, false, false, None));
+    }
+
+    #[test]
+    fn cli_analyze_sync_still_requires_explicit_flag_or_auto_sync_true() {
+        let mut config = crate::config::Config {
+            api_url: "https://api.refbench.app".into(),
+            api_key: None,
+            mcp_url: "https://mcp.refbench.app".into(),
+            oauth_access_token: Some("rbo_access".into()),
+            oauth_refresh_token: None,
+            oauth_expires_at: None,
+            oauth_client_id: None,
+            oauth_redirect_uri: None,
+            email: Some("mixer@example.com".into()),
+            auto_sync: None,
+            path: std::path::PathBuf::from("/tmp/refbench-config.toml"),
+        };
+        assert!(!should_sync(false, false, &config));
+        assert!(should_sync(true, false, &config));
+        assert!(!should_sync(true, true, &config));
+        config.auto_sync = Some(true);
+        assert!(should_sync(false, false, &config));
+        assert!(!should_sync(false, true, &config));
+        config.auto_sync = Some(false);
+        assert!(!should_sync(false, false, &config));
     }
 }

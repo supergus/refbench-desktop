@@ -13,7 +13,7 @@ This repository is a one-way export of the desktop crates. It does not contain t
 3. The user's AI bot connects via hosted Remote MCP (`https://mcp.refbench.app/mcp`, OAuth 2.1) and can also read `https://refbench.app/llms.txt` and `https://refbench.app/integrate/reference/`.
 4. The bot compares the synced bounce against RefBench's ready-made or custom reference corridors and returns targeted, bus-specific mix recommendations.
 
-`refbench analyze path/to/mix.wav --sync` is the CLI form of step 2. Drag-and-drop can also upload when `auto_sync = true` is set in the local config file and a session or API key is stored.
+`refbench analyze path/to/mix.wav --sync` is the CLI form of step 2. Drag-and-drop uploads when a session or API key is stored, unless `auto_sync = false` is set in the local config file or `--no-sync` is passed. Double-clicking the binary with no arguments shows sign-in status and a short menu.
 
 ## What you can inspect here
 
