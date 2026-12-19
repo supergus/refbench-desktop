@@ -41,6 +41,9 @@ Read these entry points first:
 | Credentials | `crates/refbench-cli/src/config.rs` | `config_path`, `save_oauth`, `DEFAULT_API_URL`, `DEFAULT_MCP_URL` |
 | Local MCP | `crates/refbench-cli/src/mcp.rs` | `compare_bounce`, `api::request` call sites |
 | Local reports | `crates/refbench-cli/src/report.rs` | `write_reports` |
+| macOS app wrapper | `packaging/macos/RefBenchLauncher.swift` | `handOffToTerminal`, `writeCommandFile`, `openInTerminal` |
+| macOS bundle metadata | `packaging/macos/Info.plist` | `CFBundleDocumentTypes`, `CFBundleIdentifier` |
+| macOS bundle build | `packaging/macos/build_app_bundle.sh` | `swiftc`, optional `codesign` |
 
 Suggested first commands from the repository root:
 
@@ -48,6 +51,7 @@ Suggested first commands from the repository root:
 rg -n "ureq::" crates/refbench-cli
 rg -n "measurements/sync|client_secret|telemetry|analytics" crates schemas
 rg -n "pcm|waveform|audio_bytes" crates/refbench-cli/src/sync.rs schemas/track-vector.schema.json
+rg -n "URLSession|NWConnection|import Network|CFNetwork" packaging/macos
 cargo test --workspace
 ```
 
@@ -126,6 +130,18 @@ From `crates/refbench-cli/src/oauth.rs`:
 
 `refbench login` is the public-client OAuth 2.1 PKCE flow. An API key remains optional for catalog calls.
 
+### macOS RefBench.app wrapper
+
+Confirm the Finder drag-and-drop bundle is a local launcher around the same `refbench` binary.
+
+1. Read `packaging/macos/RefBenchLauncher.swift`. It should import AppKit and Foundation only.
+2. Confirm it has no `URLSession`, `NWConnection`, `Network`, `CFNetwork`, sockets, or HTTP calls.
+3. Confirm it locates `RefBench.app/Contents/MacOS/refbench` from `Bundle.main.executableURL` and passes dropped local file paths to that binary.
+4. Confirm `packaging/macos/Info.plist` declares `app.refbench.desktop` and WAV / AIFF / FLAC document types with role `Viewer`.
+5. Confirm `packaging/macos/build_app_bundle.sh` compiles the Swift launcher, copies the CLI into the bundle, and optionally codesigns with hardened runtime. The script itself makes no network calls.
+
+The wrapper opens Terminal with a temporary `.command` file. Analysis, login, and any later `--sync` still happen inside `refbench`, which is audited in the sections above.
+
 ### Binary provenance
 
 This source tree is what you build with `cargo build --release`. Published GitHub Release assets, when present, should be checked independently:
@@ -160,5 +176,6 @@ Treat the audit as failed if you find any of the following in this repository:
 - a telemetry or analytics uploader
 - a TrackVector field that stores samples, a phase spectrum, or an invertible STFT
 - sync that sends a directory path instead of a basename `source_filename`
+- a macOS launcher that imports a networking library, makes a network call, or sends dropped audio anywhere except the bundled `refbench` binary
 
 Local report files and `~/.refbench/config.toml` are expected on the engineer's machine. They are not evidence of an audio upload.

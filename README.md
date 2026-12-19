@@ -13,7 +13,7 @@ This repository is a one-way export of the desktop crates. It does not contain t
 3. The user's AI bot connects via hosted Remote MCP (`https://mcp.refbench.app/mcp`, OAuth 2.1) and can also read `https://refbench.app/llms.txt` and `https://refbench.app/integrate/reference/`.
 4. The bot compares the synced bounce against RefBench's ready-made or custom reference corridors and returns targeted, bus-specific mix recommendations.
 
-`refbench analyze path/to/mix.wav --sync` is the CLI form of step 2. Drag-and-drop uploads when a session or API key is stored, unless `auto_sync = false` is set in the local config file or `--no-sync` is passed. Double-clicking the binary with no arguments shows sign-in status and a short menu.
+`refbench analyze path/to/mix.wav --sync` is the CLI form of step 2. Drag-and-drop uploads when a session or API key is stored, unless `auto_sync = false` is set in the local config file or `--no-sync` is passed. Double-clicking the binary with no arguments shows sign-in status and a short menu. On macOS, Finder drag-and-drop uses `RefBench.app` from `packaging/macos/`.
 
 ## What you can inspect here
 
@@ -21,6 +21,7 @@ This repository is a one-way export of the desktop crates. It does not contain t
 | --- | --- |
 | `crates/refbench-dsp/` | In-memory decode and acoustic measurement. PCM is dropped when analysis returns. |
 | `crates/refbench-cli/` | `refbench` binary: local reports, OAuth 2.1 PKCE login, `--sync`, and the thin HTTP client. |
+| `packaging/macos/` | `RefBench.app` drag-and-drop wrapper, `Info.plist`, and the local bundle build script. |
 | `schemas/track-vector.schema.json` | Canonical TrackVector JSON Schema derived from the Rust structs. |
 | `AGENTS.md` | Agent-oriented privacy audit guide. |
 
@@ -105,6 +106,15 @@ target\release\refbench.exe --help
 ```
 
 `crates/refbench-cli/build.rs` embeds `assets/refbench.ico` only when the build host is Windows.
+
+On macOS, wrap the release binary in `RefBench.app` so Finder can drop audio files onto the app:
+
+```bash
+cargo build --release -p refbench-cli
+packaging/macos/build_app_bundle.sh
+```
+
+See [`packaging/macos/README.md`](packaging/macos/README.md) for architecture flags, Developer ID signing, and notarization.
 
 Run the crate tests with:
 
