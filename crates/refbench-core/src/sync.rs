@@ -19,6 +19,87 @@ pub struct SyncRequest<'a> {
     pub label: Option<&'a str>,
     pub stems: &'a [PathBuf],
     pub stem_integrity: Option<&'a Value>,
+    pub reference_target: ReferenceTarget,
+}
+
+/// Optional reference bundle or track chosen in the desktop GUI.
+///
+/// `apply` is false for CLI uploads so older clients leave project defaults
+/// unchanged. The GUI sets `apply` so agent mode can clear a previous target.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReferenceTarget {
+    pub apply: bool,
+    pub collection_slug: Option<String>,
+    pub track_id: Option<String>,
+    pub track_label: Option<String>,
+}
+
+impl ReferenceTarget {
+    pub fn none() -> Self {
+        Self::default()
+    }
+
+    pub fn agent() -> Self {
+        Self {
+            apply: true,
+            collection_slug: None,
+            track_id: None,
+            track_label: None,
+        }
+    }
+
+    pub fn bundle(slug: impl Into<String>) -> Self {
+        Self {
+            apply: true,
+            collection_slug: Some(slug.into()),
+            track_id: None,
+            track_label: None,
+        }
+    }
+
+    pub fn track(id: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            apply: true,
+            collection_slug: None,
+            track_id: Some(id.into()),
+            track_label: Some(label.into()),
+        }
+    }
+
+    pub fn report_json(&self) -> Option<Value> {
+        if let Some(slug) = self
+            .collection_slug
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            return Some(json!({
+                "kind": "bundle",
+                "collection_slug": slug,
+            }));
+        }
+        if let Some(track_id) = self
+            .track_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            let mut body = json!({
+                "kind": "track",
+                "track_id": track_id,
+            });
+            if let Some(label) = self
+                .track_label
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                body["label"] = json!(label);
+            }
+            return Some(body);
+        }
+        None
+    }
 }
 
 pub fn basename_only(path: &Path) -> String {
@@ -138,13 +219,8 @@ pub fn measure_stems_with_bounce(
     for path in stems {
         let name = stem_name(path);
         let role = infer_stem_role(&name);
-        let vector = analyze_file_with_mask(
-            path,
-            Detail::Compact,
-            Some(gain),
-            mask.as_deref(),
-        )
-        .map_err(|err| err.to_string())?;
+        let vector = analyze_file_with_mask(path, Detail::Compact, Some(gain), mask.as_deref())
+            .map_err(|err| err.to_string())?;
         payload.push(json!({
             "name": name,
             "role": role,
@@ -161,6 +237,26 @@ pub fn build_sync_payload(
     label: Option<&str>,
     bus_stems: Option<&[Value]>,
     stem_integrity: Option<&Value>,
+) -> Value {
+    build_sync_payload_with_target(
+        source,
+        vector,
+        project_title,
+        label,
+        bus_stems,
+        stem_integrity,
+        &ReferenceTarget::none(),
+    )
+}
+
+pub fn build_sync_payload_with_target(
+    source: &Path,
+    vector: &Value,
+    project_title: Option<&str>,
+    label: Option<&str>,
+    bus_stems: Option<&[Value]>,
+    stem_integrity: Option<&Value>,
+    reference_target: &ReferenceTarget,
 ) -> Value {
     let mut body = json!({
         "vector": vector,
@@ -180,6 +276,23 @@ pub fn build_sync_payload(
     }
     if let Some(integrity) = stem_integrity {
         body["stem_integrity"] = integrity.clone();
+    }
+    if reference_target.apply {
+        body["default_collection_slug"] = json!(reference_target
+            .collection_slug
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or(""));
+        body["default_reference_track_id"] = json!(reference_target
+            .track_id
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or(""));
+        body["default_reference_track_label"] = json!(reference_target
+            .track_label
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or(""));
     }
     body
 }
@@ -218,6 +331,7 @@ pub fn upload(request: SyncRequest<'_>) -> Result<String, String> {
         request.label,
         &stems,
         request.stem_integrity,
+        &request.reference_target,
     )
 }
 
@@ -229,16 +343,18 @@ pub fn upload_measured(
     label: Option<&str>,
     stems: &[Value],
     stem_integrity: Option<&Value>,
+    reference_target: &ReferenceTarget,
 ) -> Result<String, String> {
     let mut config = config::load();
     oauth::ensure_fresh_token(&mut config)?;
-    let payload = build_sync_payload(
+    let payload = build_sync_payload_with_target(
         source,
         vector,
         project_title,
         label,
         Some(stems),
         stem_integrity,
+        reference_target,
     );
     if payload_has_audio_bytes(&payload) {
         return Err("sync payload unexpectedly contained audio data".into());
@@ -344,7 +460,14 @@ mod tests {
     fn sync_payload_uses_basename_and_contains_no_audio_bytes() {
         let source = Path::new("/Users/mixer/My Mixes/night-bus-final.wav");
         let vector = compact_vector();
-        let payload = build_sync_payload(source, &vector, Some("Night Bus"), Some("print"), None, None);
+        let payload = build_sync_payload(
+            source,
+            &vector,
+            Some("Night Bus"),
+            Some("print"),
+            None,
+            None,
+        );
         let encoded = serde_json::to_vec(&payload).unwrap();
         assert_eq!(payload["source_filename"], "night-bus-final.wav");
         assert_eq!(payload["project_title"], "Night Bus");
@@ -352,6 +475,8 @@ mod tests {
         assert!(payload.get("audio").is_none());
         assert!(payload.get("pcm").is_none());
         assert!(!payload_has_audio_bytes(&payload));
+        assert!(payload.get("default_collection_slug").is_none());
+        assert!(payload.get("default_reference_track_id").is_none());
         assert!(!encoded.windows(4).any(|window| window == b"RIFF"));
         assert!(!String::from_utf8_lossy(&encoded).contains("/Users/mixer"));
         assert!(
@@ -428,5 +553,55 @@ mod tests {
         assert_eq!(canonical_stem_role("lead"), "vocals");
         assert_eq!(canonical_stem_role("808"), "bass");
         assert_eq!(canonical_stem_role("reverb"), "fx");
+    }
+
+    #[test]
+    fn sync_payload_sends_optional_reference_target_without_audio() {
+        let source = Path::new("/tmp/bounce.wav");
+        let vector = compact_vector();
+        let bundle = build_sync_payload_with_target(
+            source,
+            &vector,
+            Some("Night Bus"),
+            None,
+            None,
+            None,
+            &ReferenceTarget::bundle("example-loud-rock"),
+        );
+        assert_eq!(bundle["default_collection_slug"], "example-loud-rock");
+        assert_eq!(bundle["default_reference_track_id"], "");
+        assert!(!payload_has_audio_bytes(&bundle));
+
+        let track = build_sync_payload_with_target(
+            source,
+            &vector,
+            Some("Night Bus"),
+            None,
+            None,
+            None,
+            &ReferenceTarget::track("ex_rock_01", "Night Bus — Example Artist (rock, 1990s)"),
+        );
+        assert_eq!(track["default_reference_track_id"], "ex_rock_01");
+        assert_eq!(
+            track["default_reference_track_label"],
+            "Night Bus — Example Artist (rock, 1990s)"
+        );
+        assert_eq!(
+            ReferenceTarget::track("ex_rock_01", "Night Bus — Example Artist (rock, 1990s)")
+                .report_json()
+                .unwrap()["kind"],
+            "track"
+        );
+        let agent = build_sync_payload_with_target(
+            source,
+            &vector,
+            Some("Night Bus"),
+            None,
+            None,
+            None,
+            &ReferenceTarget::agent(),
+        );
+        assert_eq!(agent["default_collection_slug"], "");
+        assert_eq!(agent["default_reference_track_id"], "");
     }
 }

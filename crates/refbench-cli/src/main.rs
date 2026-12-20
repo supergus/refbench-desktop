@@ -556,7 +556,9 @@ fn analyze_one(file: &Path, detail: Detail, opts: &AnalyzeOpts<'_>) -> Result<()
     let stem_integrity = if opts.stems.is_empty() {
         None
     } else {
-        Some(refbench_core::job::measure_stem_integrity(file, opts.stems)?)
+        Some(refbench_core::job::measure_stem_integrity(
+            file, opts.stems,
+        )?)
     };
     let mut document = vector.clone();
     if let Some(integrity) = &stem_integrity {
@@ -585,6 +587,7 @@ fn analyze_one(file: &Path, detail: Detail, opts: &AnalyzeOpts<'_>) -> Result<()
             label: opts.label,
             stems: opts.stems,
             stem_integrity: stem_integrity.as_ref(),
+            reference_target: sync::ReferenceTarget::none(),
         }) {
             Ok(summary) => {
                 if opts.json_only {
