@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::thread;
 
 use eframe::egui::{self, Color32, RichText, Sense};
+use refbench_app::bounce_stage::{infer_bounce_stage_from_path, BounceStage};
 use refbench_app::drop::{
     session_lossy_notice, SessionFiles, ALL_AUDIO_EXTENSIONS, LOSSLESS_AUDIO_EXTENSIONS,
 };
@@ -82,6 +83,8 @@ pub struct RefBenchApp {
     selected_track: Option<TrackChoice>,
     collections_rx: Option<Receiver<CatalogMsg>>,
     tracks_rx: Option<Receiver<CatalogMsg>>,
+    bounce_stage: BounceStage,
+    bounce_stage_manual: bool,
 }
 
 impl RefBenchApp {
@@ -120,6 +123,8 @@ impl RefBenchApp {
             selected_track: None,
             collections_rx: None,
             tracks_rx: None,
+            bounce_stage: BounceStage::Mix,
+            bounce_stage_manual: false,
         }
     }
 
@@ -127,7 +132,10 @@ impl RefBenchApp {
         let mut app = Self::new();
         if !paths.is_empty() {
             match app.files.apply_paths(&paths) {
-                Ok(()) => app.refresh_lossy_confirmation(),
+                Ok(()) => {
+                    app.refresh_lossy_confirmation();
+                    app.hint_bounce_stage();
+                }
                 Err(err) => app.drop_error = Some(err),
             }
         }
@@ -362,9 +370,17 @@ impl RefBenchApp {
             Ok(()) => {
                 self.drop_error = None;
                 self.refresh_lossy_confirmation();
+                self.hint_bounce_stage();
             }
             Err(err) => self.drop_error = Some(err),
         }
+    }
+
+    fn hint_bounce_stage(&mut self) {
+        if self.bounce_stage_manual {
+            return;
+        }
+        self.bounce_stage = infer_bounce_stage_from_path(self.files.main_mix.as_deref());
     }
 
     fn refresh_lossy_confirmation(&mut self) {
@@ -446,6 +462,7 @@ impl RefBenchApp {
             allow_warn_mismatch: false,
             reference_target: self.reference_target(),
             save_local: self.save_local_copy,
+            stage: Some(self.bounce_stage.as_str().to_string()),
         };
         self.pending = None;
         self.analyze = start_analyze();
@@ -527,6 +544,8 @@ impl eframe::App for RefBenchApp {
                     self.header(ui, ctx);
                     ui.add_space(10.0);
                     self.drop_slots(ui);
+                    ui.add_space(10.0);
+                    self.bounce_stage_section(ui);
                     ui.add_space(10.0);
                     self.reference_target_section(ui, ctx);
                     ui.add_space(10.0);
@@ -697,6 +716,7 @@ impl RefBenchApp {
                             .pick_file()
                         {
                             self.files.set_main_mix(path);
+                            self.hint_bounce_stage();
                             self.refresh_lossy_confirmation();
                         }
                     }
@@ -706,6 +726,7 @@ impl RefBenchApp {
                                 self.drop_error = Some(err);
                             } else {
                                 self.refresh_lossy_confirmation();
+                                self.hint_bounce_stage();
                             }
                         }
                     }
@@ -762,6 +783,8 @@ impl RefBenchApp {
                     if ui.button("Clear").clicked() {
                         self.files.clear();
                         self.confirmed_lossy.clear();
+                        self.bounce_stage = BounceStage::Mix;
+                        self.bounce_stage_manual = false;
                     }
                 });
             });
@@ -771,6 +794,62 @@ impl RefBenchApp {
         }
         if let Some(err) = &self.drop_error {
             ui.label(RichText::new(err).color(theme::CRITICAL).small());
+        }
+    }
+
+    fn bounce_stage_section(&mut self, ui: &mut egui::Ui) {
+        ui.label(
+            RichText::new("Bounce Stage")
+                .color(theme::AMBER)
+                .strong(),
+        );
+        egui::Frame::none()
+            .fill(theme::PANEL)
+            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+            .inner_margin(10.0)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    self.bounce_stage_pill(ui, BounceStage::Mix);
+                    self.bounce_stage_pill(ui, BounceStage::Master);
+                });
+                let hint = match self.bounce_stage {
+                    BounceStage::Mix => {
+                        "Mix / Pre-Master compares loudness-matched tone and stereo. Loudness, crest, and PLR are treated as mastering headroom."
+                    }
+                    BounceStage::Master => {
+                        "Master scores loudness, ceiling, and limiting against finished commercial masters."
+                    }
+                };
+                ui.label(
+                    RichText::new(hint)
+                        .color(theme::MUTED)
+                        .size(DETAIL_FONT_SIZE),
+                );
+            });
+    }
+
+    fn bounce_stage_pill(&mut self, ui: &mut egui::Ui, stage: BounceStage) {
+        let selected = self.bounce_stage == stage;
+        let text = RichText::new(stage.label())
+            .size(DETAIL_FONT_SIZE)
+            .color(if selected {
+                Color32::from_rgb(0x14, 0x10, 0x0A)
+            } else {
+                theme::TEXT
+            });
+        let button = egui::Button::new(text)
+            .fill(if selected { theme::AMBER } else { theme::ELEV })
+            .stroke(egui::Stroke::new(
+                1.0,
+                if selected {
+                    theme::AMBER
+                } else {
+                    theme::BORDER
+                },
+            ));
+        if ui.add(button).clicked() {
+            self.bounce_stage = stage;
+            self.bounce_stage_manual = true;
         }
     }
 

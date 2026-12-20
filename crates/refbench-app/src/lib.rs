@@ -3,12 +3,14 @@
 //! Drop assignment, mix detection, and job-state transitions live here so
 //! `cargo test --workspace` can run without a display server.
 
+pub mod bounce_stage;
 pub mod drop;
 pub mod icon;
 pub mod job_state;
 pub mod project_fields;
 pub mod theme;
 
+pub use bounce_stage::{infer_bounce_stage, infer_bounce_stage_from_path, BounceStage};
 pub use drop::{
     default_project_title, detect_main_mix_index, expand_dropped_paths, extension_lossy_selection,
     is_gui_audio_path, scan_folder, session_lossy_notice, LossySelection, SessionFiles,

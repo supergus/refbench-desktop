@@ -25,6 +25,8 @@ pub struct AnalyzeJobRequest {
     pub reference_target: ReferenceTarget,
     /// When false, skip writing `.refbench.json` / `.refbench.txt` next to the audio.
     pub save_local: bool,
+    /// Bounce stage sent on sync: `mix` or `master`. CLI jobs may leave this unset.
+    pub stage: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -255,6 +257,7 @@ pub fn finish_pending_job(
             &pending.stem_payloads,
             integrity,
             &pending.request.reference_target,
+            pending.request.stage.as_deref(),
         ) {
             Ok(summary) => {
                 sync_summary = Some(summary);
@@ -433,6 +436,7 @@ mod tests {
             allow_warn_mismatch: false,
             reference_target: ReferenceTarget::none(),
             save_local: false,
+            stage: None,
         };
         let outcome = run_analyze_job(&request, |_| {}).expect("analyze");
         match outcome {
@@ -460,6 +464,7 @@ mod tests {
             allow_warn_mismatch: false,
             reference_target: ReferenceTarget::none(),
             save_local: true,
+            stage: None,
         };
         let outcome = run_analyze_job(&request, |_| {}).expect("analyze");
         match outcome {

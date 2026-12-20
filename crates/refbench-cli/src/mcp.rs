@@ -101,6 +101,13 @@ fn dispatch(message: &str) -> Option<String> {
         "notifications/initialized" | "initialized" => return None,
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({ "tools": tool_defs() })),
+        "prompts/list" => Ok(json!({
+            "prompts": [{
+                "name": "interpret_comparison",
+                "description": "Interpret a RefBench comparison using the approved mix/master interpreter instructions."
+            }]
+        })),
+        "prompts/get" => prompts_get(&request["params"]),
         "tools/call" => tools_call(&request["params"]),
         _ if has_id => Err((-32601, format!("method not found: {method}"))),
         _ => return None,
@@ -115,10 +122,35 @@ fn initialize(params: &Value) -> Value {
     let requested = params["protocolVersion"].as_str().unwrap_or("2024-11-05");
     json!({
         "protocolVersion": requested,
-        "capabilities": { "tools": { "listChanged": false } },
+        "capabilities": {
+            "tools": { "listChanged": false },
+            "prompts": { "listChanged": false }
+        },
         "serverInfo": { "name": "refbench", "version": env!("CARGO_PKG_VERSION") },
-        "instructions": "Audio stays on this machine. analyze_local_bounce and compare_bounce measure local files with refbench-dsp. Catalog tools call the RefBench API and never upload PCM."
+        "instructions": INTERPRETER_INSTRUCTIONS
     })
+}
+
+const INTERPRETER_INSTRUCTIONS: &str = include_str!("interpreter_instructions.md");
+
+fn prompts_get(params: &Value) -> Result<Value, (i32, String)> {
+    let name = params["name"].as_str().unwrap_or("");
+    if name != "interpret_comparison" {
+        return Err((-32602, format!("unknown prompt {name}")));
+    }
+    let comparison = params["arguments"]["comparison_json"]
+        .as_str()
+        .unwrap_or("")
+        .trim();
+    let mut text = INTERPRETER_INSTRUCTIONS.trim().to_string();
+    if !comparison.is_empty() {
+        text.push_str("\n\n## Comparison payload\n");
+        text.push_str(comparison);
+    }
+    Ok(json!({
+        "description": "Interpret a RefBench comparison using the approved mix/master interpreter instructions.",
+        "messages": [{ "role": "user", "content": { "type": "text", "text": text } }]
+    }))
 }
 
 fn tools_call(params: &Value) -> Result<Value, (i32, String)> {
@@ -320,6 +352,12 @@ fn compare_bounce(arguments: &Value) -> Result<Value, String> {
     let mut body = json!({ "bounce_vector": bounce, "target": target });
     if let Some(mode) = arguments.get("mode").and_then(|value| value.as_str()) {
         body["mode"] = json!(mode);
+    }
+    if let Some(name) = Path::new(&bounce_path)
+        .file_name()
+        .and_then(|value| value.to_str())
+    {
+        body["source_filename"] = json!(name);
     }
     let stems = arguments
         .get("stem_paths")
@@ -555,6 +593,26 @@ fn empty_to_null(value: String) -> Value {
         Value::Null
     } else {
         json!(value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn initialize_serves_approved_interpreter_instructions() {
+        let result = initialize(&json!({}));
+        let instructions = result["instructions"].as_str().unwrap();
+        assert!(instructions.contains("Measure, Never Pretend to Listen"));
+        assert!(instructions.contains("clusters[]"));
+        assert!(instructions.contains("bus_stems[]"));
+        assert!(instructions.contains("n_references"));
+        assert!(instructions.contains("compare_revisions"));
+        assert!(instructions.contains("stem_integrity"));
+        assert!(instructions.contains("Bus Stem Analysis & Sum-Check Diagnostics"));
+        assert!(instructions.contains("DAW Screenshots & Timing / Bar Alignment"));
+        assert_eq!(instructions, INTERPRETER_INSTRUCTIONS);
     }
 }
 
