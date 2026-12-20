@@ -130,6 +130,8 @@ mod tests {
             email: None,
             auto_sync: None,
             aac_check: false,
+            save_local_copy: true,
+            sync_analysis: None,
             path: PathBuf::from("/tmp/refbench-config.toml"),
         }
     }

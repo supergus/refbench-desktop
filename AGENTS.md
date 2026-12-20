@@ -120,7 +120,7 @@ Confirm credentials stay in the user's config file and that the public client ha
 From `crates/refbench-core/src/config.rs`:
 
 - Path: `~/.refbench/config.toml`, or `$REFBENCH_HOME/config.toml`, using `HOME` or `USERPROFILE`
-- Fields may include `api_key`, `oauth_access_token`, `oauth_refresh_token`, `oauth_expires_at`, `oauth_client_id`, `oauth_redirect_uri`, `email`, `auto_sync`, `api_url`, `mcp_url`
+- Fields may include `api_key`, `oauth_access_token`, `oauth_refresh_token`, `oauth_expires_at`, `oauth_client_id`, `oauth_redirect_uri`, `email`, `auto_sync`, `aac_check`, `save_local_copy`, `sync_analysis`, `api_url`, `mcp_url`
 - Unix writes use mode `0o600`
 - `describe` prints `api_key: stored|missing` and `oauth: stored|missing`, never the secret values
 - `refbench logout` clears OAuth tokens through `clear_oauth`
@@ -140,7 +140,7 @@ From `crates/refbench-core/src/oauth.rs`:
 Confirm the desktop window is 100% Rust with zero WebView/JS and uses the same local-only DSP + vector-only sync path as the CLI.
 
 1. Read `crates/refbench-app/src/main.rs` and `src/app.rs`. The window is `eframe` with the glow OpenGL renderer. There is no WebView, no JavaScript runtime, and no second HTTP stack.
-2. Confirm analysis calls `refbench_core::run_analyze_job`, which measures with `refbench-dsp` and writes local `.txt` / `.json` reports.
+2. Confirm analysis calls `refbench_core::run_analyze_job`, which measures with `refbench-dsp` and writes local `.txt` / `.json` reports unless the GUI local-copy checkbox is off.
 3. Confirm sync, when enabled, calls `refbench_core::sync::upload_measured` and still posts only compact TrackVector JSON.
 4. Confirm OAuth uses `oauth::login_with` (PKCE loopback). Login runs on a background thread and can be cancelled.
 5. Search `crates/refbench-app` for `WebView`, `wry`, `javascript`, `telemetry`, and `analytics`. A correct tree has none of those.

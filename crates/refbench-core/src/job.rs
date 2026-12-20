@@ -23,6 +23,8 @@ pub struct AnalyzeJobRequest {
     pub allow_warn_mismatch: bool,
     /// Optional GUI reference bundle or track. CLI jobs leave this unset.
     pub reference_target: ReferenceTarget,
+    /// When false, skip writing `.refbench.json` / `.refbench.txt` next to the audio.
+    pub save_local: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -66,7 +68,7 @@ impl JobProgress {
 pub struct AnalyzeJobResult {
     pub mix: PathBuf,
     pub document: Value,
-    pub written: WrittenPaths,
+    pub written: Option<WrittenPaths>,
     pub stem_count: usize,
     pub integrated_lufs: Option<f64>,
     pub true_peak_dbtp: Option<f64>,
@@ -203,17 +205,22 @@ pub fn finish_pending_job(
     if let Some(target) = pending.request.reference_target.report_json() {
         report_document["reference_target"] = target;
     }
-    let written = report::write_reports(&pending.request.mix, &report_document, None)?;
-    for (path, payload) in pending
-        .request
-        .stems
-        .iter()
-        .zip(pending.stem_payloads.iter())
-    {
-        if let Some(vector) = payload.get("vector") {
-            report::write_reports(path, vector, None)?;
+    let written = if pending.request.save_local {
+        let written = report::write_reports(&pending.request.mix, &report_document, None)?;
+        for (path, payload) in pending
+            .request
+            .stems
+            .iter()
+            .zip(pending.stem_payloads.iter())
+        {
+            if let Some(vector) = payload.get("vector") {
+                report::write_reports(path, vector, None)?;
+            }
         }
-    }
+        Some(written)
+    } else {
+        None
+    };
 
     let signed_in = config::signed_in(&config::load());
     let mut sync_summary = None;
@@ -254,11 +261,14 @@ pub fn finish_pending_job(
                 local_only = false;
             }
             Err(err) => {
-                return Err(format!(
-                    "sync failed ({err}). Local {} and {} were kept.",
-                    written.json_path.display(),
-                    written.text_path.display()
-                ));
+                return Err(match &written {
+                    Some(written) => format!(
+                        "sync failed ({err}). Local {} and {} were kept.",
+                        written.json_path.display(),
+                        written.text_path.display()
+                    ),
+                    None => format!("sync failed ({err})."),
+                });
             }
         }
     }
@@ -269,7 +279,7 @@ pub fn finish_pending_job(
         true_peak_dbtp: pending.document["loudness"]["true_peak_dbtp"].as_f64(),
         lra_lu: pending.document["loudness"]["lra_lu"].as_f64(),
         document: pending.document,
-        written: written.into(),
+        written: written.map(Into::into),
         stem_count: pending.request.stems.len(),
         sync_summary,
         local_only,
@@ -367,5 +377,99 @@ mod tests {
         assert!(text.contains("sample rate"));
         assert!(text.contains("Bass"));
         assert!(text.contains("44100"));
+    }
+
+    fn write_tone_wav(path: &Path) {
+        let sample_rate = 48_000u32;
+        let frames = 48_000u32;
+        let mut data = Vec::with_capacity((frames * 4) as usize);
+        for i in 0..frames {
+            let sample = ((i as f32 / sample_rate as f32) * 440.0 * std::f32::consts::TAU).sin();
+            let pcm = (sample * 0.2 * i16::MAX as f32) as i16;
+            data.extend_from_slice(&pcm.to_le_bytes());
+            data.extend_from_slice(&pcm.to_le_bytes());
+        }
+        let mut wav = Vec::new();
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+        wav.extend_from_slice(b"WAVE");
+        wav.extend_from_slice(b"fmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&sample_rate.to_le_bytes());
+        wav.extend_from_slice(&(sample_rate * 4).to_le_bytes());
+        wav.extend_from_slice(&4u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        wav.extend_from_slice(&data);
+        std::fs::write(path, wav).unwrap();
+    }
+
+    fn temp_mix_path(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "refbench-job-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("mix.wav")
+    }
+
+    #[test]
+    fn save_local_false_skips_json_beside_the_mix() {
+        let mix = temp_mix_path("skip-local");
+        write_tone_wav(&mix);
+        let request = AnalyzeJobRequest {
+            mix: mix.clone(),
+            stems: Vec::new(),
+            project_title: Some("Night Bus".into()),
+            label: Some("v1".into()),
+            sync: false,
+            allow_warn_mismatch: false,
+            reference_target: ReferenceTarget::none(),
+            save_local: false,
+        };
+        let outcome = run_analyze_job(&request, |_| {}).expect("analyze");
+        match outcome {
+            AnalyzeJobOutcome::Complete(done) => {
+                assert!(done.written.is_none());
+                assert!(done.integrated_lufs.is_some());
+            }
+            other => panic!("expected complete, got {other:?}"),
+        }
+        assert!(!mix.with_extension("refbench.json").exists());
+        assert!(!mix.with_file_name("mix.refbench.json").exists());
+        let _ = std::fs::remove_dir_all(mix.parent().unwrap());
+    }
+
+    #[test]
+    fn save_local_true_writes_json_beside_the_mix() {
+        let mix = temp_mix_path("write-local");
+        write_tone_wav(&mix);
+        let request = AnalyzeJobRequest {
+            mix: mix.clone(),
+            stems: Vec::new(),
+            project_title: Some("Night Bus".into()),
+            label: Some("v1".into()),
+            sync: false,
+            allow_warn_mismatch: false,
+            reference_target: ReferenceTarget::none(),
+            save_local: true,
+        };
+        let outcome = run_analyze_job(&request, |_| {}).expect("analyze");
+        match outcome {
+            AnalyzeJobOutcome::Complete(done) => {
+                let written = done.written.expect("local reports");
+                assert!(written.json_path.exists());
+                assert!(written.text_path.exists());
+            }
+            other => panic!("expected complete, got {other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(mix.parent().unwrap());
     }
 }

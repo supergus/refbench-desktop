@@ -526,6 +526,8 @@ mod tests {
             email: Some("mixer@example.com".into()),
             auto_sync: None,
             aac_check: false,
+            save_local_copy: true,
+            sync_analysis: None,
             path: std::path::PathBuf::from("/tmp/refbench-config.toml"),
         };
         assert!(!should_sync(false, false, &config));
