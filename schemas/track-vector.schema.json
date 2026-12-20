@@ -467,6 +467,22 @@
     "loudness": {
       "additionalProperties": false,
       "properties": {
+        "aac_overshoot_db": {
+          "default": null,
+          "description": "`aac_true_peak_dbtp - true_peak_dbtp`. Null unless the AAC check ran.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "aac_true_peak_dbtp": {
+          "default": null,
+          "description": "True peak of a local AAC-256 encode/decode round trip. Null unless opted in.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
         "band_crest_db": {
           "additionalProperties": false,
           "default": null,
@@ -1126,6 +1142,61 @@
           },
           "type": [
             "array",
+            "null"
+          ]
+        },
+        "phase_correlation_6band": {
+          "additionalProperties": false,
+          "default": null,
+          "description": "Pearson L/R correlation in the six octave groups, clamped to `[-1, 1]`.",
+          "properties": {
+            "air_6000_20000": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "low_60_150": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "low_mid_150_500": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "mid_500_2000": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "presence_2000_6000": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "sub_20_60": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "air_6000_20000",
+            "low_60_150",
+            "low_mid_150_500",
+            "mid_500_2000",
+            "presence_2000_6000",
+            "sub_20_60"
+          ],
+          "type": [
+            "object",
             "null"
           ]
         },

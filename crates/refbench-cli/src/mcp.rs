@@ -5,7 +5,8 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::Path;
 
 use refbench_dsp::{
-    analyze_file, analyze_file_with_mask, analyze_stem_integrity, decode_buffer, kept_frame_mask_file,
+    analyze_file_with_mask, analyze_file_with_options, analyze_stem_integrity, decode_buffer,
+    kept_frame_mask_file, AnalyzeOptions,
     Detail,
 };
 use serde_json::{json, Value};
@@ -155,8 +156,18 @@ fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
                     .unwrap_or("compact"),
             )?;
             let gain = optional_f64(arguments, "gain_override_db")?;
-            let document =
-                analyze_file(Path::new(&path), detail, gain).map_err(|err| err.to_string())?;
+            let aac_check = arguments
+                .get("aac_check")
+                .and_then(|value| value.as_bool())
+                .unwrap_or_else(|| crate::config::load().aac_check);
+            let document = analyze_file_with_options(
+                Path::new(&path),
+                detail,
+                gain,
+                None,
+                AnalyzeOptions { aac_check },
+            )
+            .map_err(|err| err.to_string())?;
             Ok(document)
         }
         "search_reference_tracks" => {
@@ -290,8 +301,18 @@ fn compare_bounce(arguments: &Value) -> Result<Value, String> {
             .and_then(|value| value.as_str())
             .unwrap_or("compact"),
     )?;
-    let bounce =
-        analyze_file(Path::new(&bounce_path), detail, None).map_err(|err| err.to_string())?;
+    let aac_check = arguments
+        .get("aac_check")
+        .and_then(|value| value.as_bool())
+        .unwrap_or_else(|| crate::config::load().aac_check);
+    let bounce = analyze_file_with_options(
+        Path::new(&bounce_path),
+        detail,
+        None,
+        None,
+        AnalyzeOptions { aac_check },
+    )
+    .map_err(|err| err.to_string())?;
     let target = arguments
         .get("target")
         .cloned()
@@ -350,7 +371,8 @@ fn tool_defs() -> Vec<Value> {
                 "properties": {
                     "path": { "type": "string" },
                     "detail": { "type": "string", "enum": ["core", "compact", "fine"] },
-                    "gain_override_db": { "type": "number" }
+                    "gain_override_db": { "type": "number" },
+                    "aac_check": { "type": "boolean" }
                 },
                 "required": ["path"]
             }),
@@ -431,6 +453,7 @@ fn tool_defs() -> Vec<Value> {
                     },
                     "detail": { "type": "string" },
                     "gain_override_db": { "type": "number" },
+                    "aac_check": { "type": "boolean" },
                     "mode": { "type": "string", "enum": ["mix", "master"] }
                 },
                 "required": ["bounce_path", "target"]

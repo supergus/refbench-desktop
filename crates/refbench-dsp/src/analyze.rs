@@ -22,6 +22,7 @@ use crate::resample::{resample_poly, resample_to_rate};
 use crate::stereo::{self, mid_side};
 use crate::stft::{self, gate_frames, mean_kept, resolve_keep};
 use crate::tier2;
+use crate::tier3;
 use crate::util::{
     db10, db20, finite_diff, floor_pow2, json_num, json_nums, max_abs, mean_square,
     percentile_linear, percentile_report, round_half_even,
@@ -32,6 +33,13 @@ use crate::{DSP_VERSION, SCHEMA_VERSION, TARGET_LUFS};
 pub enum Detail {
     Compact,
     Fine,
+}
+
+/// Optional analysis flags. Defaults keep AAC-256 checking off.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AnalyzeOptions {
+    /// When true, run a local AAC-256 encode/decode true-peak check.
+    pub aac_check: bool,
 }
 
 impl Detail {
@@ -59,6 +67,22 @@ pub fn analyze_file(
     analyze_file_with_mask(path, detail, gain_override_db, None)
 }
 
+pub fn analyze_file_with_options(
+    path: &Path,
+    detail: Detail,
+    gain_override_db: Option<f64>,
+    kept_frame_mask: Option<&[bool]>,
+    options: AnalyzeOptions,
+) -> Result<Value, DspError> {
+    crate::pipeline::AnalysisPipeline::with_default_modules().analyze_file_with_options(
+        path,
+        detail,
+        gain_override_db,
+        kept_frame_mask,
+        options,
+    )
+}
+
 /// Measure a file, optionally averaging the STFT over a bounce kept-frame mask.
 ///
 /// The mask is a boolean per STFT frame. It is never written into the JSON.
@@ -68,11 +92,12 @@ pub fn analyze_file_with_mask(
     gain_override_db: Option<f64>,
     kept_frame_mask: Option<&[bool]>,
 ) -> Result<Value, DspError> {
-    crate::pipeline::AnalysisPipeline::with_default_modules().analyze_file_with_mask(
+    analyze_file_with_options(
         path,
         detail,
         gain_override_db,
         kept_frame_mask,
+        AnalyzeOptions::default(),
     )
 }
 
@@ -83,7 +108,13 @@ pub fn kept_frame_mask_file(
     path: &Path,
     gain_override_db: Option<f64>,
 ) -> Result<Vec<bool>, DspError> {
-    let (_document, context) = prepare_file(path, Detail::Compact, gain_override_db, None)?;
+    let (_document, context) = prepare_file(
+        path,
+        Detail::Compact,
+        gain_override_db,
+        None,
+        AnalyzeOptions::default(),
+    )?;
     Ok(kept_frames_from_context(&context))
 }
 
@@ -92,6 +123,7 @@ pub(crate) fn prepare_file(
     detail: Detail,
     gain_override_db: Option<f64>,
     kept_frame_mask: Option<&[bool]>,
+    options: AnalyzeOptions,
 ) -> Result<(Value, AnalysisContext), DspError> {
     let decoded = decode_file(path)?;
     report(
@@ -101,6 +133,7 @@ pub(crate) fn prepare_file(
         detail,
         gain_override_db,
         kept_frame_mask,
+        options,
         Source {
             format: Some(decoded.format),
             channels_in: decoded.channels_in,
@@ -127,6 +160,26 @@ pub fn analyze_interleaved(
     )
 }
 
+pub fn analyze_interleaved_with_options(
+    samples: &[f64],
+    channels: usize,
+    sample_rate: u32,
+    detail: Detail,
+    gain_override_db: Option<f64>,
+    kept_frame_mask: Option<&[bool]>,
+    options: AnalyzeOptions,
+) -> Result<Value, DspError> {
+    crate::pipeline::AnalysisPipeline::with_default_modules().analyze_interleaved_with_options(
+        samples,
+        channels,
+        sample_rate,
+        detail,
+        gain_override_db,
+        kept_frame_mask,
+        options,
+    )
+}
+
 pub fn analyze_interleaved_with_mask(
     samples: &[f64],
     channels: usize,
@@ -135,13 +188,14 @@ pub fn analyze_interleaved_with_mask(
     gain_override_db: Option<f64>,
     kept_frame_mask: Option<&[bool]>,
 ) -> Result<Value, DspError> {
-    crate::pipeline::AnalysisPipeline::with_default_modules().analyze_interleaved_with_mask(
+    analyze_interleaved_with_options(
         samples,
         channels,
         sample_rate,
         detail,
         gain_override_db,
         kept_frame_mask,
+        AnalyzeOptions::default(),
     )
 }
 
@@ -158,6 +212,7 @@ pub fn kept_frame_mask_interleaved(
         Detail::Compact,
         gain_override_db,
         None,
+        AnalyzeOptions::default(),
     )?;
     Ok(kept_frames_from_context(&context))
 }
@@ -169,6 +224,7 @@ pub(crate) fn prepare_interleaved(
     detail: Detail,
     gain_override_db: Option<f64>,
     kept_frame_mask: Option<&[bool]>,
+    options: AnalyzeOptions,
 ) -> Result<(Value, AnalysisContext), DspError> {
     if channels == 0 {
         return Err(DspError::NoChannels);
@@ -193,6 +249,7 @@ pub(crate) fn prepare_interleaved(
         detail,
         gain_override_db,
         kept_frame_mask,
+        options,
         Source {
             format: None,
             channels_in: channels,
@@ -212,6 +269,26 @@ pub fn analyze_stereo(
     analyze_stereo_with_mask(left, right, sample_rate, detail, gain_override_db, None)
 }
 
+pub fn analyze_stereo_with_options(
+    left: &[f64],
+    right: &[f64],
+    sample_rate: u32,
+    detail: Detail,
+    gain_override_db: Option<f64>,
+    kept_frame_mask: Option<&[bool]>,
+    options: AnalyzeOptions,
+) -> Result<Value, DspError> {
+    crate::pipeline::AnalysisPipeline::with_default_modules().analyze_stereo_with_options(
+        left,
+        right,
+        sample_rate,
+        detail,
+        gain_override_db,
+        kept_frame_mask,
+        options,
+    )
+}
+
 pub fn analyze_stereo_with_mask(
     left: &[f64],
     right: &[f64],
@@ -220,13 +297,14 @@ pub fn analyze_stereo_with_mask(
     gain_override_db: Option<f64>,
     kept_frame_mask: Option<&[bool]>,
 ) -> Result<Value, DspError> {
-    crate::pipeline::AnalysisPipeline::with_default_modules().analyze_stereo_with_mask(
+    analyze_stereo_with_options(
         left,
         right,
         sample_rate,
         detail,
         gain_override_db,
         kept_frame_mask,
+        AnalyzeOptions::default(),
     )
 }
 
@@ -236,8 +314,15 @@ pub fn kept_frame_mask_stereo(
     sample_rate: u32,
     gain_override_db: Option<f64>,
 ) -> Result<Vec<bool>, DspError> {
-    let (_document, context) =
-        prepare_stereo(left, right, sample_rate, Detail::Compact, gain_override_db, None)?;
+    let (_document, context) = prepare_stereo(
+        left,
+        right,
+        sample_rate,
+        Detail::Compact,
+        gain_override_db,
+        None,
+        AnalyzeOptions::default(),
+    )?;
     Ok(kept_frames_from_context(&context))
 }
 
@@ -248,6 +333,7 @@ pub(crate) fn prepare_stereo(
     detail: Detail,
     gain_override_db: Option<f64>,
     kept_frame_mask: Option<&[bool]>,
+    options: AnalyzeOptions,
 ) -> Result<(Value, AnalysisContext), DspError> {
     if left.len() != right.len() {
         return Err(DspError::ChannelMismatch);
@@ -259,6 +345,7 @@ pub(crate) fn prepare_stereo(
         detail,
         gain_override_db,
         kept_frame_mask,
+        options,
         Source {
             format: None,
             channels_in: 2,
@@ -306,6 +393,7 @@ fn report(
     detail: Detail,
     gain_override_db: Option<f64>,
     kept_frame_mask: Option<&[bool]>,
+    options: AnalyzeOptions,
     source: Source,
 ) -> Result<(Value, AnalysisContext), DspError> {
     validate(&left, &right, sample_rate)?;
@@ -335,6 +423,11 @@ fn report(
     let ceiling = near_ceiling_density(&left, &right, sample_peak, duration);
     let isp_overshoot = finite_diff(true_peak_db, sample_peak_db);
     let lr_full = lr_balance_db(&left, &right);
+    let aac = if options.aac_check && !digital_silence {
+        crate::aac::measure_aac_true_peak(&left, &right, sample_rate, true_peak_db)
+    } else {
+        crate::aac::AacTruePeak::skipped()
+    };
 
     // Loudness above is the raw file. Spectral, mid/side, and sibilance use one
     // linear gain: the stem override when a mix bounce supplied it, otherwise
@@ -431,6 +524,9 @@ fn report(
                 .to_string(),
         );
     }
+    if let Some(note) = aac.note.clone() {
+        notes.push(note);
+    }
 
     let k_weighted_left = if gl.is_empty() {
         Vec::new()
@@ -491,6 +587,11 @@ fn report(
     } else {
         stereo::stereo_time(&gl, &gr, 48_000.0)
     };
+    let phase_6band = if digital_silence {
+        [f64::NAN; 6]
+    } else {
+        tier3::phase_correlation_6band(&gl, &gr)
+    };
 
     let mut value = json!({
         "schema_version": SCHEMA_VERSION,
@@ -534,6 +635,8 @@ fn report(
             "near_ceiling_0_1db_pct": json_num(ceiling.pct_0_1),
             "near_ceiling_0_1db_per_minute": json_num(ceiling.per_min_0_1),
             "isp_overshoot_db": json_num(isp_overshoot),
+            "aac_true_peak_dbtp": json_num(aac.aac_true_peak_dbtp),
+            "aac_overshoot_db": json_num(aac.aac_overshoot_db),
             "body_window": tier2::body_window_json(body_lufs),
             "section_contrast": tier2::section_contrast_json(lufs_lift, brightness_lift, width_lift),
             "band_crest_db": if digital_silence {
@@ -564,6 +667,11 @@ fn report(
             "lr_balance_db": json_num(lr_full),
             "lr_balance_octave_db": spectrum.lr_octave,
             "mono_fold_loss_db": spectrum.mono_fold_loss,
+            "phase_correlation_6band": if digital_silence {
+                tier3::empty_phase_correlation_json()
+            } else {
+                tier3::phase_correlation_json(&phase_6band)
+            },
         },
         "notes": notes,
     });
@@ -1114,7 +1222,89 @@ mod tests {
         assert!(doc["loudness"]["momentary_max_lufs"].is_number());
         assert!(doc["loudness"]["short_term_max_lufs"].is_null());
         assert!(doc["fine"]["twelfth_octave_db"].as_array().unwrap().len() == 120);
+        assert!(doc["loudness"]["aac_true_peak_dbtp"].is_null());
+        assert!(doc["stereo"]["phase_correlation_6band"]["mid_500_2000"].is_number());
         let text = doc.to_string();
+        assert!(!text.contains("\"pcm\""));
+        assert!(!text.contains("phase_spectrum"));
+    }
+
+    #[test]
+    fn six_band_phase_tracks_in_phase_inverted_sub_and_wide_air() {
+        let n = 48_000 * 2;
+        let sub = tone(n, 40.0, 0.25);
+        let dual = analyze_stereo(&sub, &sub, 48_000, Detail::Compact, Some(0.0)).unwrap();
+        let in_phase = dual["stereo"]["phase_correlation_6band"]["sub_20_60"]
+            .as_f64()
+            .unwrap();
+        assert!(
+            (in_phase - 1.0).abs() < 1e-4,
+            "in-phase sub correlation {in_phase}"
+        );
+        let inverted: Vec<f64> = sub.iter().map(|s| -s).collect();
+        let flipped = analyze_stereo(&sub, &inverted, 48_000, Detail::Compact, Some(0.0)).unwrap();
+        let sub_inv = flipped["stereo"]["phase_correlation_6band"]["sub_20_60"]
+            .as_f64()
+            .unwrap();
+        assert!(sub_inv < -0.95, "inverted sub correlation {sub_inv}");
+
+        let air = tone(n, 10_000.0, 0.2);
+        let air_inv: Vec<f64> = air.iter().map(|s| -s).collect();
+        let wide = analyze_stereo(&air, &air_inv, 48_000, Detail::Compact, Some(0.0)).unwrap();
+        let air_corr = wide["stereo"]["phase_correlation_6band"]["air_6000_20000"]
+            .as_f64()
+            .unwrap();
+        assert!(air_corr < -0.9, "inverted air correlation {air_corr}");
+        for key in [
+            "sub_20_60",
+            "low_60_150",
+            "low_mid_150_500",
+            "mid_500_2000",
+            "presence_2000_6000",
+            "air_6000_20000",
+        ] {
+            let value = dual["stereo"]["phase_correlation_6band"][key].as_f64();
+            if let Some(v) = value {
+                assert!((-1.0..=1.0).contains(&v), "{key} {v} out of range");
+            }
+        }
+    }
+
+    #[test]
+    fn aac_check_defaults_off_and_opt_in_is_non_fatal() {
+        let n = 48_000;
+        let tone = tone(n, 997.0, 0.5);
+        let off = analyze_stereo(&tone, &tone, 48_000, Detail::Compact, Some(0.0)).unwrap();
+        assert!(off["loudness"]["aac_true_peak_dbtp"].is_null());
+        assert!(off["loudness"]["aac_overshoot_db"].is_null());
+
+        let on = analyze_stereo_with_options(
+            &tone,
+            &tone,
+            48_000,
+            Detail::Compact,
+            Some(0.0),
+            None,
+            AnalyzeOptions { aac_check: true },
+        )
+        .unwrap();
+        let aac = on["loudness"]["aac_true_peak_dbtp"].as_f64();
+        if let Some(value) = aac {
+            let source = on["loudness"]["true_peak_dbtp"].as_f64().unwrap();
+            let overshoot = on["loudness"]["aac_overshoot_db"].as_f64().unwrap();
+            assert!((overshoot - (value - source)).abs() < 1e-9);
+        } else {
+            let notes = on["notes"].as_array().unwrap();
+            assert!(
+                notes.iter().any(|note| note
+                    .as_str()
+                    .unwrap_or("")
+                    .contains("no local AAC encoder")
+                    || note.as_str().unwrap_or("").contains("AAC-256")),
+                "missing AAC fallback notice: {notes:?}"
+            );
+        }
+        let text = on.to_string();
         assert!(!text.contains("\"pcm\""));
     }
 

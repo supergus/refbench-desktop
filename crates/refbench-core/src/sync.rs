@@ -400,6 +400,7 @@ mod tests {
             oauth_redirect_uri: None,
             email: Some("mixer@example.com".into()),
             auto_sync: None,
+            aac_check: false,
             path: std::path::PathBuf::from("/tmp/refbench-config.toml"),
         };
         assert!(!should_sync(false, false, &config));

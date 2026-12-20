@@ -100,6 +100,12 @@ pub fn writeup(source: &Path, document: &Value) -> String {
     );
     line(&mut text, "LRA", num(loud, "lra_lu"), " LU");
     line(&mut text, "True peak", num(loud, "true_peak_dbtp"), " dBTP");
+    if let Some(aac) = num(loud, "aac_true_peak_dbtp") {
+        line(&mut text, "AAC-256 TP", Some(aac), " dBTP");
+        if let Some(overshoot) = num(loud, "aac_overshoot_db") {
+            line(&mut text, "AAC overshoot", Some(overshoot), " dB");
+        }
+    }
     line(&mut text, "PLR", num(loud, "plr_db"), " dB");
     line(&mut text, "Crest", num(loud, "crest_factor_db"), " dB");
     text.push('\n');
@@ -133,6 +139,22 @@ pub fn writeup(source: &Path, document: &Value) -> String {
     text.push_str(&format!("  M/S width          {}\n", width_note(stereo)));
     let low = stereo["low_end_phase_correlation_lt_120hz"].as_f64();
     text.push_str(&format!("  Phase < 120 Hz     {}\n", phase_note(low)));
+    if let Some(bands) = stereo.get("phase_correlation_6band") {
+        text.push_str("  6-band phase\n");
+        for (label, key) in [
+            ("20–60 Hz", "sub_20_60"),
+            ("60–150 Hz", "low_60_150"),
+            ("150–500 Hz", "low_mid_150_500"),
+            ("500 Hz–2 kHz", "mid_500_2000"),
+            ("2–6 kHz", "presence_2000_6000"),
+            ("6–20 kHz", "air_6000_20000"),
+        ] {
+            text.push_str(&format!(
+                "    {label:<14} {}\n",
+                phase_note(bands.get(key).and_then(|value| value.as_f64()))
+            ));
+        }
+    }
     text.push('\n');
     text.push_str("Sibilance 5–7 kHz\n");
     text.push_str(&format!("  {}\n", sibilance_note(sibilance)));
