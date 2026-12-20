@@ -20,6 +20,7 @@ pub struct SyncRequest<'a> {
     pub stems: &'a [PathBuf],
     pub stem_integrity: Option<&'a Value>,
     pub reference_target: ReferenceTarget,
+    pub stage: Option<&'a str>,
 }
 
 /// Optional reference bundle or track chosen in the desktop GUI.
@@ -258,6 +259,28 @@ pub fn build_sync_payload_with_target(
     stem_integrity: Option<&Value>,
     reference_target: &ReferenceTarget,
 ) -> Value {
+    build_sync_payload_with_stage(
+        source,
+        vector,
+        project_title,
+        label,
+        bus_stems,
+        stem_integrity,
+        reference_target,
+        None,
+    )
+}
+
+pub fn build_sync_payload_with_stage(
+    source: &Path,
+    vector: &Value,
+    project_title: Option<&str>,
+    label: Option<&str>,
+    bus_stems: Option<&[Value]>,
+    stem_integrity: Option<&Value>,
+    reference_target: &ReferenceTarget,
+    stage: Option<&str>,
+) -> Value {
     let mut body = json!({
         "vector": vector,
         "source_filename": basename_only(source),
@@ -293,6 +316,9 @@ pub fn build_sync_payload_with_target(
             .as_deref()
             .map(str::trim)
             .unwrap_or(""));
+    }
+    if let Some(stage) = stage.map(str::trim).filter(|value| !value.is_empty()) {
+        body["stage"] = json!(stage);
     }
     body
 }
@@ -332,6 +358,7 @@ pub fn upload(request: SyncRequest<'_>) -> Result<String, String> {
         &stems,
         request.stem_integrity,
         &request.reference_target,
+        request.stage,
     )
 }
 
@@ -344,10 +371,11 @@ pub fn upload_measured(
     stems: &[Value],
     stem_integrity: Option<&Value>,
     reference_target: &ReferenceTarget,
+    stage: Option<&str>,
 ) -> Result<String, String> {
     let mut config = config::load();
     oauth::ensure_fresh_token(&mut config)?;
-    let payload = build_sync_payload_with_target(
+    let payload = build_sync_payload_with_stage(
         source,
         vector,
         project_title,
@@ -355,6 +383,7 @@ pub fn upload_measured(
         Some(stems),
         stem_integrity,
         reference_target,
+        stage,
     );
     if payload_has_audio_bytes(&payload) {
         return Err("sync payload unexpectedly contained audio data".into());
@@ -611,5 +640,36 @@ mod tests {
         );
         assert_eq!(agent["default_collection_slug"], "");
         assert_eq!(agent["default_reference_track_id"], "");
+        assert!(agent.get("stage").is_none());
+    }
+
+    #[test]
+    fn sync_payload_sends_optional_bounce_stage_without_audio() {
+        let source = Path::new("/tmp/Night Bus Mix.wav");
+        let vector = compact_vector();
+        let payload = build_sync_payload_with_stage(
+            source,
+            &vector,
+            Some("Night Bus"),
+            None,
+            None,
+            None,
+            &ReferenceTarget::none(),
+            Some("mix"),
+        );
+        assert_eq!(payload["stage"], "mix");
+        assert_eq!(payload["source_filename"], "Night Bus Mix.wav");
+        assert!(!payload_has_audio_bytes(&payload));
+        let master = build_sync_payload_with_stage(
+            source,
+            &vector,
+            Some("Night Bus"),
+            None,
+            None,
+            None,
+            &ReferenceTarget::none(),
+            Some("master"),
+        );
+        assert_eq!(master["stage"], "master");
     }
 }

@@ -65,6 +65,9 @@ enum Command {
         /// Opt-in local AAC-256 encode/decode true-peak check. Audio stays on this machine.
         #[arg(long)]
         aac_check: bool,
+        /// Bounce stage stored on --sync: mix or master. Defaults from the filename.
+        #[arg(long)]
+        stage: Option<String>,
     },
     /// JSON-RPC MCP server on stdin/stdout.
     Mcp,
@@ -99,6 +102,7 @@ struct AnalyzeOpts<'a> {
     label: Option<&'a str>,
     stems: &'a [PathBuf],
     aac_check: bool,
+    stage: Option<&'a str>,
 }
 
 fn main() -> ExitCode {
@@ -299,6 +303,7 @@ fn run(cli: Cli) -> Result<u8, String> {
             label,
             stems,
             aac_check,
+            stage,
         } => analyze_paths(AnalyzeOpts {
             files: &files,
             detail: &detail,
@@ -313,6 +318,7 @@ fn run(cli: Cli) -> Result<u8, String> {
             label: label.as_deref(),
             stems: &stems,
             aac_check,
+            stage: stage.as_deref(),
         }),
         Command::Mcp => {
             mcp::serve()?;
@@ -434,6 +440,7 @@ fn run_drag(args: &[String]) -> Result<u8, String> {
     let mut label = None;
     let mut stems = Vec::new();
     let mut aac_check = false;
+    let mut stage = None;
     let mut index = 0;
     while index < args.len() {
         let arg = &args[index];
@@ -474,6 +481,11 @@ fn run_drag(args: &[String]) -> Result<u8, String> {
             label = Some(args.get(index).cloned().ok_or("missing --label value")?);
         } else if arg == "--aac-check" {
             aac_check = true;
+        } else if let Some(value) = arg.strip_prefix("--stage=") {
+            stage = Some(value.to_string());
+        } else if arg == "--stage" {
+            index += 1;
+            stage = Some(args.get(index).cloned().ok_or("missing --stage value")?);
         } else if arg == "--stems" {
             index += 1;
             while index < args.len() && !args[index].starts_with("--") {
@@ -500,6 +512,7 @@ fn run_drag(args: &[String]) -> Result<u8, String> {
         label: label.as_deref(),
         stems: &stems,
         aac_check,
+        stage: stage.as_deref(),
     })
 }
 
@@ -509,6 +522,11 @@ fn analyze_paths(opts: AnalyzeOpts<'_>) -> Result<u8, String> {
     }
     if !opts.stems.is_empty() && opts.files.len() != 1 {
         return Err("--stems can be used with a single bounce file".into());
+    }
+    if let Some(stage) = opts.stage.map(str::trim).filter(|value| !value.is_empty()) {
+        if stage != "mix" && stage != "master" {
+            return Err("--stage must be mix or master".into());
+        }
     }
     let parsed = parse_detail(opts.detail)?;
     let mut failed = false;
@@ -526,6 +544,32 @@ fn analyze_paths(opts: AnalyzeOpts<'_>) -> Result<u8, String> {
     } else {
         Ok(0)
     }
+}
+
+fn cli_bounce_stage(file: &Path, explicit: Option<&str>) -> &'static str {
+    if let Some(value) = explicit.map(str::trim).filter(|item| !item.is_empty()) {
+        return if value.eq_ignore_ascii_case("master") {
+            "master"
+        } else {
+            "mix"
+        };
+    }
+    let name = file
+        .file_name()
+        .and_then(|item| item.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if name.contains("pre-master")
+        || name.contains("pre_master")
+        || name.contains("premaster")
+        || name.contains("mix")
+    {
+        return "mix";
+    }
+    if name.contains("master") {
+        return "master";
+    }
+    "mix"
 }
 
 fn analyze_one(file: &Path, detail: Detail, opts: &AnalyzeOpts<'_>) -> Result<(), String> {
@@ -597,6 +641,7 @@ fn analyze_one(file: &Path, detail: Detail, opts: &AnalyzeOpts<'_>) -> Result<()
             stems: opts.stems,
             stem_integrity: stem_integrity.as_ref(),
             reference_target: sync::ReferenceTarget::none(),
+            stage: Some(cli_bounce_stage(file, opts.stage)),
         }) {
             Ok(summary) => {
                 if opts.json_only {
@@ -715,6 +760,7 @@ mod tests {
                 label: None,
                 stems: &[],
                 aac_check: false,
+                stage: None,
             },
         )
         .unwrap_err();
@@ -745,5 +791,29 @@ mod tests {
         ] {
             assert!(!is_drag_drop(&args(&[command])), "{command}");
         }
+    }
+
+    #[test]
+    fn cli_bounce_stage_defaults_from_filename_and_honors_override() {
+        assert_eq!(
+            cli_bounce_stage(Path::new("/tmp/Night Bus Mix.wav"), None),
+            "mix"
+        );
+        assert_eq!(
+            cli_bounce_stage(Path::new("/tmp/song-premaster.wav"), None),
+            "mix"
+        );
+        assert_eq!(
+            cli_bounce_stage(Path::new("/tmp/Night Bus Master.wav"), None),
+            "master"
+        );
+        assert_eq!(
+            cli_bounce_stage(Path::new("/tmp/bounce-final.wav"), None),
+            "mix"
+        );
+        assert_eq!(
+            cli_bounce_stage(Path::new("/tmp/Night Bus Mix.wav"), Some("master")),
+            "master"
+        );
     }
 }
