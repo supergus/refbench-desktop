@@ -17,22 +17,57 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: "1.83.0"
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-      - name: Build release binary
-        run: cargo build --release --locked -p refbench-cli
-
-      - name: Stage macOS artifact
+      - name: Build release binaries
         run: |
-          mkdir -p dist
-          cp target/release/refbench dist/refbench-macos
-          chmod +x dist/refbench-macos
+          cargo build --release --locked --target aarch64-apple-darwin -p refbench-app -p refbench-cli
+          cargo build --release --locked --target x86_64-apple-darwin -p refbench-app -p refbench-cli
+
+      - name: Combine and verify universal binaries
+        run: |
+          set -euo pipefail
+          mkdir -p dist/universal
+          lipo -create \
+            target/aarch64-apple-darwin/release/refbench-app \
+            target/x86_64-apple-darwin/release/refbench-app \
+            -output dist/universal/refbench-app
+          lipo -create \
+            target/aarch64-apple-darwin/release/refbench \
+            target/x86_64-apple-darwin/release/refbench \
+            -output dist/refbench-cli-macos
+          chmod +x dist/universal/refbench-app dist/refbench-cli-macos
+          for bin in dist/universal/refbench-app dist/refbench-cli-macos; do
+            info="$(lipo -info "$bin")"
+            echo "$info"
+            echo "$info" | grep -q arm64
+            echo "$info" | grep -q x86_64
+          done
+
+      - name: Bundle, sign, and package RefBench.dmg
+        run: |
+          set -euo pipefail
+          chmod +x packaging/macos/build_app_bundle.sh
+          packaging/macos/build_app_bundle.sh --gui dist/universal/refbench-app --out dist/macos
+          # lipo strips slice signatures; ad-hoc sign so Apple Silicon accepts the universal bundle
+          # until a Developer ID identity is configured in the release environment.
+          if [[ -z "${MACOS_SIGN_IDENTITY:-}" ]]; then
+            codesign --force --deep --sign - dist/macos/RefBench.app
+            codesign --force --sign - dist/refbench-cli-macos
+          fi
+          staging="$(mktemp -d)"
+          cp -R dist/macos/RefBench.app "$staging/RefBench.app"
+          ln -s /Applications "$staging/Applications"
+          hdiutil create -volname "RefBench" -srcfolder "$staging" -ov -format UDZO dist/RefBench.dmg
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: refbench-macos
-          path: dist/refbench-macos
+          path: |
+            dist/RefBench.dmg
+            dist/refbench-cli-macos
           if-no-files-found: error
 
   build-windows:
@@ -47,17 +82,22 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-      - name: Build release binary
-        run: cargo build --release --locked -p refbench-cli
+      - name: Build release binaries
+        run: cargo build --release --locked -p refbench-app -p refbench-cli
 
-      - name: Stage Windows artifact
+      - name: Stage Windows artifacts
         shell: pwsh
-        run: New-Item -ItemType Directory -Force dist; Copy-Item target\release\refbench.exe dist\refbench.exe
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target\release\refbench-app.exe dist\RefBench.exe
+          Copy-Item target\release\refbench.exe dist\refbench-cli-windows.exe
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: refbench-windows
-          path: dist/refbench.exe
+          path: |
+            dist/RefBench.exe
+            dist/refbench-cli-windows.exe
           if-no-files-found: error
 
   release:
@@ -77,16 +117,20 @@ jobs:
 
       - name: Verify artifacts and write SHA256SUMS
         run: |
-          test -f dist/refbench-macos
-          test -f dist/refbench.exe
-          (cd dist && sha256sum refbench-macos refbench.exe > SHA256SUMS.txt)
+          test -f dist/RefBench.exe
+          test -f dist/RefBench.dmg
+          test -f dist/refbench-cli-windows.exe
+          test -f dist/refbench-cli-macos
+          (cd dist && sha256sum RefBench.exe RefBench.dmg refbench-cli-windows.exe refbench-cli-macos > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
 
       - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
           subject-path: |
-            dist/refbench-macos
-            dist/refbench.exe
+            dist/RefBench.exe
+            dist/RefBench.dmg
+            dist/refbench-cli-windows.exe
+            dist/refbench-cli-macos
             dist/SHA256SUMS.txt
 
       # macOS notarization and Windows Azure Trusted Signing credentials belong
@@ -94,7 +138,9 @@ jobs:
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           files: |
-            dist/refbench-macos
-            dist/refbench.exe
+            dist/RefBench.exe
+            dist/RefBench.dmg
+            dist/refbench-cli-windows.exe
+            dist/refbench-cli-macos
             dist/SHA256SUMS.txt
           generate_release_notes: true
