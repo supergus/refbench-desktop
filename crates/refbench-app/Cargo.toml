@@ -1,6 +1,6 @@
 [package]
 name = "refbench-app"
-version = "1.0.0"
+version = "1.0.2"
 edition = "2021"
 description = "Native RefBench desktop GUI. Audio stays local; only analysis vectors are synced."
 license = "MIT"
@@ -31,6 +31,9 @@ refbench-dsp = { path = "../refbench-dsp" }
 # rfd 0.15 pulls zbus 5 / edition 2024. 0.14 stays on the 1.83 toolchain.
 rfd = { version = "=0.14.1", default-features = false, features = ["gtk3"] }
 serde_json = "1.0.128"
+# Same pins as refbench-core so the launch-time version check stays on Rust 1.83.
+ureq = { version = "=2.9.7", features = ["json"] }
+sha2 = "=0.10.8"
 # Keep transitive GUI crates on versions that compile with Rust 1.83.
 indexmap = "=2.6.0"
 getrandom = "=0.2.17"

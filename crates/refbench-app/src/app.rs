@@ -19,6 +19,11 @@ use refbench_app::job_state::{
 };
 use refbench_app::project_fields::{optional_field_value, PROJECT_TITLE_HINT, REVISION_LABEL_HINT};
 use refbench_app::theme;
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+use refbench_app::update::apply_update;
+use refbench_app::update::{
+    check_for_update, CheckDecision, DesktopManifest, UpdateProgress, CURRENT_VERSION,
+};
 use refbench_core::config::{self, Config};
 use refbench_core::oauth::{self, LoginOptions};
 use refbench_core::{
@@ -48,6 +53,21 @@ enum WorkerMsg {
 enum CatalogMsg {
     Collections(Result<Vec<CollectionChoice>, String>),
     Tracks(Result<Vec<TrackChoice>, String>),
+}
+
+enum UpdateMsg {
+    Check(CheckDecision),
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    Progress(UpdateProgress),
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    Failed(String),
+}
+
+struct RequiredUpdate {
+    manifest: DesktopManifest,
+    busy: bool,
+    status: Option<String>,
+    error: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,13 +105,15 @@ pub struct RefBenchApp {
     tracks_rx: Option<Receiver<CatalogMsg>>,
     bounce_stage: BounceStage,
     bounce_stage_manual: bool,
+    update_rx: Option<Receiver<UpdateMsg>>,
+    required_update: Option<RequiredUpdate>,
 }
 
 impl RefBenchApp {
     pub fn new() -> Self {
         let config = config::load();
         let signed_in = config::signed_in(&config);
-        Self {
+        let mut app = Self {
             login: if signed_in {
                 LoginState::SignedIn {
                     email: config.email.clone(),
@@ -125,7 +147,183 @@ impl RefBenchApp {
             tracks_rx: None,
             bounce_stage: BounceStage::Mix,
             bounce_stage_manual: false,
+            update_rx: None,
+            required_update: None,
+        };
+        app.start_update_check();
+        app
+    }
+
+    fn start_update_check(&mut self) {
+        let (tx, rx) = mpsc::channel();
+        self.update_rx = Some(rx);
+        let api_url = self.config.api_url.clone();
+        thread::spawn(move || {
+            let decision = check_for_update(&api_url, CURRENT_VERSION);
+            let _ = tx.send(UpdateMsg::Check(decision));
+        });
+    }
+
+    fn poll_update(&mut self, ctx: &egui::Context) {
+        let Some(rx) = self.update_rx.as_ref() else {
+            return;
+        };
+        loop {
+            match rx.try_recv() {
+                Ok(UpdateMsg::Check(CheckDecision::Allow)) => {
+                    self.update_rx = None;
+                    break;
+                }
+                Ok(UpdateMsg::Check(CheckDecision::Require(manifest))) => {
+                    self.required_update = Some(RequiredUpdate {
+                        manifest,
+                        busy: false,
+                        status: None,
+                        error: None,
+                    });
+                    self.update_rx = None;
+                    ctx.request_repaint();
+                    break;
+                }
+                #[cfg(any(target_os = "windows", target_os = "macos"))]
+                Ok(UpdateMsg::Progress(progress)) => {
+                    if let Some(update) = self.required_update.as_mut() {
+                        update.status = Some(progress_label(progress).to_string());
+                    }
+                    ctx.request_repaint();
+                }
+                #[cfg(any(target_os = "windows", target_os = "macos"))]
+                Ok(UpdateMsg::Failed(err)) => {
+                    if let Some(update) = self.required_update.as_mut() {
+                        update.busy = false;
+                        update.status = None;
+                        update.error = Some(err);
+                    }
+                    self.update_rx = None;
+                    ctx.request_repaint();
+                    break;
+                }
+                Err(TryRecvError::Empty) => {
+                    ctx.request_repaint();
+                    break;
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.update_rx = None;
+                    break;
+                }
+            }
         }
+    }
+
+    fn start_self_update(&mut self, ctx: &egui::Context) {
+        let Some(update) = self.required_update.as_mut() else {
+            return;
+        };
+        if update.busy {
+            return;
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        {
+            let _ = ctx;
+            oauth::open_browser(&update.manifest.releases_url);
+        }
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
+        {
+            update.busy = true;
+            update.error = None;
+            update.status = Some(progress_label(UpdateProgress::Downloading).to_string());
+            let manifest = update.manifest.clone();
+            let (tx, rx) = mpsc::channel();
+            self.update_rx = Some(rx);
+            let ctx = ctx.clone();
+            thread::spawn(move || {
+                let progress_tx = tx.clone();
+                let progress_ctx = ctx.clone();
+                let result = apply_update(&manifest, move |progress| {
+                    let _ = progress_tx.send(UpdateMsg::Progress(progress));
+                    progress_ctx.request_repaint();
+                });
+                if let Err(err) = result {
+                    let _ = tx.send(UpdateMsg::Failed(err));
+                    ctx.request_repaint();
+                }
+            });
+        }
+    }
+
+    fn show_update_overlay(&mut self, ctx: &egui::Context) {
+        let Some(update) = self.required_update.as_ref() else {
+            return;
+        };
+        let manifest = update.manifest.clone();
+        let busy = update.busy;
+        let status = update.status.clone();
+        let error = update.error.clone();
+        let screen = ctx.screen_rect();
+        egui::Area::new(egui::Id::new("mandatory-update-lock"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                ui.set_min_size(screen.size());
+                ui.painter().rect_filled(
+                    screen,
+                    0.0,
+                    Color32::from_rgba_unmultiplied(0x0B, 0x0C, 0x0F, 220),
+                );
+                let card = egui::Rect::from_center_size(screen.center(), egui::vec2(460.0, 320.0));
+                ui.allocate_new_ui(egui::UiBuilder::new().max_rect(card), |ui| {
+                    egui::Frame::none()
+                        .fill(theme::PANEL)
+                        .stroke(egui::Stroke::new(1.0, theme::AMBER))
+                        .inner_margin(20.0)
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new("Update required")
+                                    .color(theme::AMBER)
+                                    .strong()
+                                    .size(22.0),
+                            );
+                            ui.add_space(8.0);
+                            ui.label(format!(
+                                "RefBench {} → {}",
+                                CURRENT_VERSION, manifest.latest_version
+                            ));
+                            if !manifest.release_notes.is_empty() {
+                                ui.add_space(8.0);
+                                ui.label(
+                                    RichText::new(&manifest.release_notes).color(theme::MUTED),
+                                );
+                            }
+                            if let Some(status) = &status {
+                                ui.add_space(10.0);
+                                ui.label(RichText::new(status).color(theme::CYAN));
+                            }
+                            if let Some(error) = &error {
+                                ui.add_space(10.0);
+                                ui.label(RichText::new(error).color(theme::CRITICAL));
+                                ui.hyperlink_to("Open the latest release", &manifest.releases_url);
+                            }
+                            ui.add_space(16.0);
+                            ui.horizontal(|ui| {
+                                let update_label =
+                                    if cfg!(any(target_os = "windows", target_os = "macos")) {
+                                        "Update & Restart"
+                                    } else {
+                                        "Open download page"
+                                    };
+                                if ui
+                                    .add_enabled(!busy, egui::Button::new(update_label))
+                                    .clicked()
+                                {
+                                    self.start_self_update(ui.ctx());
+                                }
+                                if ui.add_enabled(!busy, egui::Button::new("Quit")).clicked() {
+                                    std::process::exit(0);
+                                }
+                            });
+                        });
+                });
+            });
     }
 
     pub fn with_paths(paths: Vec<PathBuf>) -> Self {
@@ -524,6 +722,7 @@ impl RefBenchApp {
 
 impl eframe::App for RefBenchApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_update(ctx);
         self.poll_worker(ctx);
         self.poll_catalog(ctx);
         if self.signed_in()
@@ -580,6 +779,10 @@ impl eframe::App for RefBenchApp {
                 egui::FontId::proportional(22.0),
                 theme::AMBER,
             );
+        }
+
+        if self.required_update.is_some() {
+            self.show_update_overlay(ctx);
         }
     }
 
@@ -798,11 +1001,7 @@ impl RefBenchApp {
     }
 
     fn bounce_stage_section(&mut self, ui: &mut egui::Ui) {
-        ui.label(
-            RichText::new("Bounce Stage")
-                .color(theme::AMBER)
-                .strong(),
-        );
+        ui.label(RichText::new("Bounce Stage").color(theme::AMBER).strong());
         egui::Frame::none()
             .fill(theme::PANEL)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
@@ -1294,6 +1493,15 @@ fn left_justified_label(ui: &mut egui::Ui, text: &str, width: f32) {
             ui.label(RichText::new(text).size(DETAIL_FONT_SIZE));
         },
     );
+}
+
+#[cfg_attr(not(any(target_os = "windows", target_os = "macos")), allow(dead_code))]
+fn progress_label(progress: UpdateProgress) -> &'static str {
+    match progress {
+        UpdateProgress::Downloading => "Downloading update…",
+        UpdateProgress::Verifying => "Verifying SHA-256…",
+        UpdateProgress::Installing => "Installing and restarting…",
+    }
 }
 
 fn metric(ui: &mut egui::Ui, label: &str, value: Option<f64>, unit: &str) {

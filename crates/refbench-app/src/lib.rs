@@ -9,6 +9,7 @@ pub mod icon;
 pub mod job_state;
 pub mod project_fields;
 pub mod theme;
+pub mod update;
 
 pub use bounce_stage::{infer_bounce_stage, infer_bounce_stage_from_path, BounceStage};
 pub use drop::{
@@ -24,4 +25,8 @@ pub use job_state::{
 pub use project_fields::{
     optional_field_value, visible_project_field, VisibleProjectField, PROJECT_TITLE_HINT,
     REVISION_LABEL_HINT,
+};
+pub use update::{
+    check_for_update, enclosing_app_bundle, parse_sha256sums, update_required, verify_sha256,
+    CheckDecision, DesktopManifest, UpdateProgress, CURRENT_VERSION,
 };
