@@ -159,6 +159,13 @@ pub fn writeup(source: &Path, document: &Value) -> String {
     text.push_str("Sibilance 5–7 kHz\n");
     text.push_str(&format!("  {}\n", sibilance_note(sibilance)));
     text.push_str("\nNotes\n  PCM was measured in memory and discarded.\n");
+    if let Some(notes) = document["notes"].as_array() {
+        for note in notes {
+            if let Some(text_note) = note.as_str() {
+                text.push_str(&format!("  {text_note}\n"));
+            }
+        }
+    }
     if let Some(integrity) = document.get("stem_integrity") {
         text.push('\n');
         text.push_str(&stem_integrity_writeup(integrity));
@@ -375,7 +382,8 @@ mod tests {
         if bytes.len() != "2026-12-18 19:32:05 +00:00".len() {
             return false;
         }
-        let digits = |range: std::ops::Range<usize>| bytes[range].iter().all(|b| b.is_ascii_digit());
+        let digits =
+            |range: std::ops::Range<usize>| bytes[range].iter().all(|b| b.is_ascii_digit());
         digits(0..4)
             && bytes[4] == b'-'
             && digits(5..7)

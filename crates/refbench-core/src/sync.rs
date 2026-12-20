@@ -431,9 +431,12 @@ fn looks_like_audio_url(value: &str) -> bool {
     (lowered.starts_with("http://")
         || lowered.starts_with("https://")
         || lowered.starts_with("file://"))
-        && [".wav", ".flac", ".aiff", ".mp3", ".m4a", ".ogg", ".caf"]
-            .iter()
-            .any(|suffix| lowered.contains(suffix))
+        && [
+            ".wav", ".wave", ".flac", ".aiff", ".aif", ".mp3", ".m4a", ".mp4", ".aac", ".ogg",
+            ".caf",
+        ]
+        .iter()
+        .any(|suffix| lowered.contains(suffix))
 }
 
 #[cfg(test)]

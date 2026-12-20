@@ -536,7 +536,7 @@ fn analyze_one(file: &Path, detail: Detail, opts: &AnalyzeOpts<'_>) -> Result<()
             .map(|ext| format!(".{ext}"))
             .unwrap_or_else(|| "that file".to_string());
         return Err(format!(
-            "{found} is not a WAV, FLAC, AIFF, MP3, M4A, OGG, or CAF file. RefBench left it untouched."
+            "{found} is not a WAV, FLAC, AIFF, MP3, M4A, MP4, AAC, OGG, or CAF file. RefBench left it untouched."
         ));
     }
     if opts.announce {
@@ -553,6 +553,15 @@ fn analyze_one(file: &Path, detail: Detail, opts: &AnalyzeOpts<'_>) -> Result<()
         AnalyzeOptions { aac_check },
     )
     .map_err(|err| err.to_string())?;
+    if vector["notes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|note| note.as_str() == Some(refbench_dsp::LOSSY_FORMAT_WARNING))
+        && !opts.json_only
+    {
+        eprintln!("{}", refbench_dsp::LOSSY_FORMAT_WARNING);
+    }
     let stem_integrity = if opts.stems.is_empty() {
         None
     } else {
@@ -630,7 +639,19 @@ fn is_audio_path(path: &Path) -> bool {
             .and_then(|ext| ext.to_str())
             .map(|ext| ext.to_ascii_lowercase())
             .as_deref(),
-        Some("wav" | "wave" | "flac" | "aiff" | "aif" | "mp3" | "m4a" | "aac" | "ogg" | "caf")
+        Some(
+            "wav"
+                | "wave"
+                | "flac"
+                | "aiff"
+                | "aif"
+                | "mp3"
+                | "m4a"
+                | "mp4"
+                | "aac"
+                | "ogg"
+                | "caf"
+        )
     )
 }
 
@@ -672,6 +693,8 @@ mod tests {
         assert!(is_audio_path(&PathBuf::from(r"C:\exports\vocal.AAC")));
         assert!(is_audio_path(&PathBuf::from(r"C:\exports\bounce.ogg")));
         assert!(is_audio_path(&PathBuf::from(r"C:\exports\bounce.CAF")));
+        assert!(is_audio_path(&PathBuf::from(r"C:\exports\bounce.MP4")));
+        assert!(is_audio_path(&PathBuf::from(r"C:\exports\bounce.wave")));
         assert!(is_drag_drop(&args(&[r"C:\exports\notes.txt"])));
         assert!(!is_audio_path(&PathBuf::from(r"C:\exports\notes.txt")));
         assert!(!is_audio_path(&PathBuf::from(r"C:\exports\notes.pdf")));
@@ -697,7 +720,7 @@ mod tests {
         .unwrap_err();
         assert_eq!(
             rejected,
-            ".pdf is not a WAV, FLAC, AIFF, MP3, M4A, OGG, or CAF file. RefBench left it untouched."
+            ".pdf is not a WAV, FLAC, AIFF, MP3, M4A, MP4, AAC, OGG, or CAF file. RefBench left it untouched."
         );
         assert_eq!(
             normalize_dropped_path(r#""D:\Mixes\song.wav""#),

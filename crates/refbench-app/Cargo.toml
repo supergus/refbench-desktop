@@ -27,6 +27,7 @@ eframe = { version = "=0.29.1", default-features = false, features = [
     "x11",
 ] }
 refbench-core = { path = "../refbench-core" }
+refbench-dsp = { path = "../refbench-dsp" }
 # rfd 0.15 pulls zbus 5 / edition 2024. 0.14 stays on the 1.83 toolchain.
 rfd = { version = "=0.14.1", default-features = false, features = ["gtk3"] }
 serde_json = "1.0.128"
