@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use refbench_dsp::{analyze_file, Detail};
+use refbench_dsp::{analyze_file_with_mask, kept_frame_mask_file, Detail};
 use serde_json::{json, Value};
 
 use crate::api;
@@ -37,19 +37,69 @@ pub fn infer_stem_role(name: &str) -> &'static str {
             return role;
         }
     }
-    if lowered.contains("vocal") || lowered.contains("vox") {
+    if lowered.contains("vocal")
+        || lowered.contains("vox")
+        || lowered.contains("bgv")
+        || lowered.contains("lead")
+        || lowered.contains("choir")
+    {
         return "vocals";
     }
     if lowered.contains("guitar") || lowered.contains("gtr") {
         return "guitars";
     }
-    if lowered.contains("drum") || lowered.contains("kick") || lowered.contains("snare") {
+    if lowered.contains("drum")
+        || lowered.contains("kick")
+        || lowered.contains("snare")
+        || lowered.contains("perc")
+        || lowered.contains("hats")
+        || lowered.contains("overheads")
+        || lowered.contains("cymbals")
+        || has_token(&lowered, "oh")
+    {
         return "drums";
     }
-    if lowered.contains("key") || lowered.contains("piano") || lowered.contains("synth") {
+    if lowered.contains("bass") || lowered.contains("sub") || lowered.contains("808") {
+        return "bass";
+    }
+    if lowered.contains("key")
+        || lowered.contains("piano")
+        || lowered.contains("synth")
+        || lowered.contains("pad")
+        || lowered.contains("organ")
+        || lowered.contains("strings")
+        || lowered.contains("rhodes")
+    {
         return "keys";
     }
+    if lowered.contains("fx")
+        || lowered.contains("verb")
+        || lowered.contains("reverb")
+        || lowered.contains("delay")
+        || lowered.contains("send")
+        || lowered.contains("return")
+    {
+        return "fx";
+    }
     "other"
+}
+
+fn has_token(name: &str, token: &str) -> bool {
+    name.split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|part| part == token)
+}
+
+/// Map a caller-supplied role or alias onto the canonical bus role.
+pub fn canonical_stem_role(role: &str) -> &'static str {
+    let lowered = role.trim().to_ascii_lowercase();
+    if STEM_ROLES.contains(&lowered.as_str()) {
+        return STEM_ROLES
+            .iter()
+            .copied()
+            .find(|item| *item == lowered)
+            .unwrap_or("other");
+    }
+    infer_stem_role(&lowered)
 }
 
 pub fn stem_name(path: &Path) -> String {
@@ -61,6 +111,14 @@ pub fn stem_name(path: &Path) -> String {
 }
 
 pub fn measure_stems(stems: &[PathBuf], bounce: &Value) -> Result<Vec<Value>, String> {
+    measure_stems_with_bounce(stems, bounce, None)
+}
+
+pub fn measure_stems_with_bounce(
+    stems: &[PathBuf],
+    bounce: &Value,
+    bounce_path: Option<&Path>,
+) -> Result<Vec<Value>, String> {
     if stems.is_empty() {
         return Ok(Vec::new());
     }
@@ -69,12 +127,24 @@ pub fn measure_stems(stems: &[PathBuf], bounce: &Value) -> Result<Vec<Value>, St
         .ok_or_else(|| {
             "bounce has no applied_gain_db, so stems cannot share its scale".to_string()
         })?;
+    let mask = match bounce_path {
+        Some(path) => Some(
+            kept_frame_mask_file(path, bounce["normalization"]["applied_gain_db"].as_f64())
+                .map_err(|err| err.to_string())?,
+        ),
+        None => None,
+    };
     let mut payload = Vec::new();
     for path in stems {
         let name = stem_name(path);
         let role = infer_stem_role(&name);
-        let vector =
-            analyze_file(path, Detail::Compact, Some(gain)).map_err(|err| err.to_string())?;
+        let vector = analyze_file_with_mask(
+            path,
+            Detail::Compact,
+            Some(gain),
+            mask.as_deref(),
+        )
+        .map_err(|err| err.to_string())?;
         payload.push(json!({
             "name": name,
             "role": role,
@@ -140,7 +210,7 @@ pub fn stem_entry(path: &Path, vector: &Value) -> Value {
 }
 
 pub fn upload(request: SyncRequest<'_>) -> Result<String, String> {
-    let stems = measure_stems(request.stems, request.vector)?;
+    let stems = measure_stems_with_bounce(request.stems, request.vector, Some(request.source))?;
     upload_measured(
         request.source,
         request.vector,
@@ -340,5 +410,22 @@ mod tests {
         assert!(!should_sync(false, true, &config));
         config.auto_sync = Some(false);
         assert!(!should_sync(false, false, &config));
+    }
+
+    #[test]
+    fn stem_role_aliases_cover_tier1_names() {
+        assert_eq!(infer_stem_role("OH Perc Hats"), "drums");
+        assert_eq!(infer_stem_role("overheads"), "drums");
+        assert_eq!(infer_stem_role("cymbals"), "drums");
+        assert_eq!(infer_stem_role("Sub 808"), "bass");
+        assert_eq!(infer_stem_role("BGV Choir"), "vocals");
+        assert_eq!(infer_stem_role("Lead Vox"), "vocals");
+        assert_eq!(infer_stem_role("Plate Verb Return"), "fx");
+        assert_eq!(infer_stem_role("Delay Send"), "fx");
+        assert_eq!(infer_stem_role("Rhodes Pad"), "keys");
+        assert_eq!(infer_stem_role("Organ Strings"), "keys");
+        assert_eq!(canonical_stem_role("lead"), "vocals");
+        assert_eq!(canonical_stem_role("808"), "bass");
+        assert_eq!(canonical_stem_role("reverb"), "fx");
     }
 }

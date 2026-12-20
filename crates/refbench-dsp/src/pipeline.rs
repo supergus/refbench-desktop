@@ -99,7 +99,18 @@ impl AnalysisPipeline {
         detail: Detail,
         gain_override_db: Option<f64>,
     ) -> Result<Value, DspError> {
-        let (document, context) = analyze::prepare_file(path, detail, gain_override_db)?;
+        self.analyze_file_with_mask(path, detail, gain_override_db, None)
+    }
+
+    pub fn analyze_file_with_mask(
+        &self,
+        path: &Path,
+        detail: Detail,
+        gain_override_db: Option<f64>,
+        kept_frame_mask: Option<&[bool]>,
+    ) -> Result<Value, DspError> {
+        let (document, context) =
+            analyze::prepare_file(path, detail, gain_override_db, kept_frame_mask)?;
         self.finish(document, &context)
     }
 
@@ -111,8 +122,33 @@ impl AnalysisPipeline {
         detail: Detail,
         gain_override_db: Option<f64>,
     ) -> Result<Value, DspError> {
-        let (document, context) =
-            analyze::prepare_interleaved(samples, channels, sample_rate, detail, gain_override_db)?;
+        self.analyze_interleaved_with_mask(
+            samples,
+            channels,
+            sample_rate,
+            detail,
+            gain_override_db,
+            None,
+        )
+    }
+
+    pub fn analyze_interleaved_with_mask(
+        &self,
+        samples: &[f64],
+        channels: usize,
+        sample_rate: u32,
+        detail: Detail,
+        gain_override_db: Option<f64>,
+        kept_frame_mask: Option<&[bool]>,
+    ) -> Result<Value, DspError> {
+        let (document, context) = analyze::prepare_interleaved(
+            samples,
+            channels,
+            sample_rate,
+            detail,
+            gain_override_db,
+            kept_frame_mask,
+        )?;
         self.finish(document, &context)
     }
 
@@ -124,8 +160,26 @@ impl AnalysisPipeline {
         detail: Detail,
         gain_override_db: Option<f64>,
     ) -> Result<Value, DspError> {
-        let (document, context) =
-            analyze::prepare_stereo(left, right, sample_rate, detail, gain_override_db)?;
+        self.analyze_stereo_with_mask(left, right, sample_rate, detail, gain_override_db, None)
+    }
+
+    pub fn analyze_stereo_with_mask(
+        &self,
+        left: &[f64],
+        right: &[f64],
+        sample_rate: u32,
+        detail: Detail,
+        gain_override_db: Option<f64>,
+        kept_frame_mask: Option<&[bool]>,
+    ) -> Result<Value, DspError> {
+        let (document, context) = analyze::prepare_stereo(
+            left,
+            right,
+            sample_rate,
+            detail,
+            gain_override_db,
+            kept_frame_mask,
+        )?;
         self.finish(document, &context)
     }
 

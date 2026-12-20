@@ -4,7 +4,10 @@
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::Path;
 
-use refbench_dsp::{analyze_file, analyze_stem_integrity, decode_buffer, Detail};
+use refbench_dsp::{
+    analyze_file, analyze_file_with_mask, analyze_stem_integrity, decode_buffer, kept_frame_mask_file,
+    Detail,
+};
 use serde_json::{json, Value};
 
 use crate::api;
@@ -240,7 +243,7 @@ fn call_tool(name: &str, arguments: &Value) -> Result<Value, String> {
                 "vector": arguments.get("vector").cloned().unwrap_or(json!({})),
                 "limit": arguments.get("limit").and_then(|value| value.as_u64()).unwrap_or(5)
             });
-            for key in ["genre", "era", "loudness_tier"] {
+            for key in ["genre", "era", "loudness_tier", "mode"] {
                 let value = string_arg(arguments, key);
                 if !value.is_empty() {
                     body[key] = json!(value);
@@ -294,6 +297,9 @@ fn compare_bounce(arguments: &Value) -> Result<Value, String> {
         .cloned()
         .ok_or_else(|| "target is required".to_string())?;
     let mut body = json!({ "bounce_vector": bounce, "target": target });
+    if let Some(mode) = arguments.get("mode").and_then(|value| value.as_str()) {
+        body["mode"] = json!(mode);
+    }
     let stems = arguments
         .get("stem_paths")
         .and_then(|value| value.as_array());
@@ -307,6 +313,8 @@ fn compare_bounce(arguments: &Value) -> Result<Value, String> {
             let mut payload = Vec::new();
             let mut decoded = Vec::new();
             let mix = decode_buffer(Path::new(&bounce_path)).map_err(|err| err.to_string())?;
+            let mask = kept_frame_mask_file(Path::new(&bounce_path), Some(gain))
+                .map_err(|err| err.to_string())?;
             for stem in stems {
                 let name = stem["name"].as_str().unwrap_or("").to_string();
                 let role = stem["role"].as_str().unwrap_or("").to_string();
@@ -314,8 +322,13 @@ fn compare_bounce(arguments: &Value) -> Result<Value, String> {
                 if name.is_empty() || role.is_empty() || path.is_empty() {
                     return Err("each stem needs name, role, and path".into());
                 }
-                let vector = analyze_file(Path::new(path), Detail::Compact, Some(gain))
-                    .map_err(|err| err.to_string())?;
+                let vector = analyze_file_with_mask(
+                    Path::new(path),
+                    Detail::Compact,
+                    Some(gain),
+                    Some(&mask),
+                )
+                .map_err(|err| err.to_string())?;
                 let buffer = decode_buffer(Path::new(path)).map_err(|err| err.to_string())?;
                 decoded.push((name.clone(), buffer));
                 payload.push(json!({ "name": name, "role": role, "vector": vector }));
@@ -417,7 +430,8 @@ fn tool_defs() -> Vec<Value> {
                         }
                     },
                     "detail": { "type": "string" },
-                    "gain_override_db": { "type": "number" }
+                    "gain_override_db": { "type": "number" },
+                    "mode": { "type": "string", "enum": ["mix", "master"] }
                 },
                 "required": ["bounce_path", "target"]
             }),
@@ -432,7 +446,8 @@ fn tool_defs() -> Vec<Value> {
                     "genre": { "type": "string" },
                     "era": { "type": "string" },
                     "loudness_tier": { "type": "string" },
-                    "limit": { "type": "integer" }
+                    "limit": { "type": "integer" },
+                    "mode": { "type": "string", "enum": ["mix", "master"] }
                 },
                 "required": ["vector"]
             }),

@@ -20,7 +20,8 @@ use crate::error::DspError;
 use crate::loudness::{self, power_mean_lufs};
 use crate::resample::{resample_poly, resample_to_rate};
 use crate::stereo::{self, mid_side};
-use crate::stft::{self, gate_frames, mean_kept};
+use crate::stft::{self, gate_frames, mean_kept, resolve_keep};
+use crate::tier2;
 use crate::util::{
     db10, db20, finite_diff, floor_pow2, json_num, json_nums, max_abs, mean_square,
     percentile_linear, percentile_report, round_half_even,
@@ -55,17 +56,42 @@ pub fn analyze_file(
     detail: Detail,
     gain_override_db: Option<f64>,
 ) -> Result<Value, DspError> {
-    crate::pipeline::AnalysisPipeline::with_default_modules().analyze_file(
+    analyze_file_with_mask(path, detail, gain_override_db, None)
+}
+
+/// Measure a file, optionally averaging the STFT over a bounce kept-frame mask.
+///
+/// The mask is a boolean per STFT frame. It is never written into the JSON.
+pub fn analyze_file_with_mask(
+    path: &Path,
+    detail: Detail,
+    gain_override_db: Option<f64>,
+    kept_frame_mask: Option<&[bool]>,
+) -> Result<Value, DspError> {
+    crate::pipeline::AnalysisPipeline::with_default_modules().analyze_file_with_mask(
         path,
         detail,
         gain_override_db,
+        kept_frame_mask,
     )
+}
+
+/// Boolean STFT keep mask for a bounce, using the same gate as compact analysis.
+///
+/// The mask stays in process memory. It is not a spectrum and cannot invert audio.
+pub fn kept_frame_mask_file(
+    path: &Path,
+    gain_override_db: Option<f64>,
+) -> Result<Vec<bool>, DspError> {
+    let (_document, context) = prepare_file(path, Detail::Compact, gain_override_db, None)?;
+    Ok(kept_frames_from_context(&context))
 }
 
 pub(crate) fn prepare_file(
     path: &Path,
     detail: Detail,
     gain_override_db: Option<f64>,
+    kept_frame_mask: Option<&[bool]>,
 ) -> Result<(Value, AnalysisContext), DspError> {
     let decoded = decode_file(path)?;
     report(
@@ -74,6 +100,7 @@ pub(crate) fn prepare_file(
         decoded.sample_rate,
         detail,
         gain_override_db,
+        kept_frame_mask,
         Source {
             format: Some(decoded.format),
             channels_in: decoded.channels_in,
@@ -90,13 +117,49 @@ pub fn analyze_interleaved(
     detail: Detail,
     gain_override_db: Option<f64>,
 ) -> Result<Value, DspError> {
-    crate::pipeline::AnalysisPipeline::with_default_modules().analyze_interleaved(
+    analyze_interleaved_with_mask(
         samples,
         channels,
         sample_rate,
         detail,
         gain_override_db,
+        None,
     )
+}
+
+pub fn analyze_interleaved_with_mask(
+    samples: &[f64],
+    channels: usize,
+    sample_rate: u32,
+    detail: Detail,
+    gain_override_db: Option<f64>,
+    kept_frame_mask: Option<&[bool]>,
+) -> Result<Value, DspError> {
+    crate::pipeline::AnalysisPipeline::with_default_modules().analyze_interleaved_with_mask(
+        samples,
+        channels,
+        sample_rate,
+        detail,
+        gain_override_db,
+        kept_frame_mask,
+    )
+}
+
+pub fn kept_frame_mask_interleaved(
+    samples: &[f64],
+    channels: usize,
+    sample_rate: u32,
+    gain_override_db: Option<f64>,
+) -> Result<Vec<bool>, DspError> {
+    let (_document, context) = prepare_interleaved(
+        samples,
+        channels,
+        sample_rate,
+        Detail::Compact,
+        gain_override_db,
+        None,
+    )?;
+    Ok(kept_frames_from_context(&context))
 }
 
 pub(crate) fn prepare_interleaved(
@@ -105,6 +168,7 @@ pub(crate) fn prepare_interleaved(
     sample_rate: u32,
     detail: Detail,
     gain_override_db: Option<f64>,
+    kept_frame_mask: Option<&[bool]>,
 ) -> Result<(Value, AnalysisContext), DspError> {
     if channels == 0 {
         return Err(DspError::NoChannels);
@@ -128,6 +192,7 @@ pub(crate) fn prepare_interleaved(
         sample_rate,
         detail,
         gain_override_db,
+        kept_frame_mask,
         Source {
             format: None,
             channels_in: channels,
@@ -144,13 +209,36 @@ pub fn analyze_stereo(
     detail: Detail,
     gain_override_db: Option<f64>,
 ) -> Result<Value, DspError> {
-    crate::pipeline::AnalysisPipeline::with_default_modules().analyze_stereo(
+    analyze_stereo_with_mask(left, right, sample_rate, detail, gain_override_db, None)
+}
+
+pub fn analyze_stereo_with_mask(
+    left: &[f64],
+    right: &[f64],
+    sample_rate: u32,
+    detail: Detail,
+    gain_override_db: Option<f64>,
+    kept_frame_mask: Option<&[bool]>,
+) -> Result<Value, DspError> {
+    crate::pipeline::AnalysisPipeline::with_default_modules().analyze_stereo_with_mask(
         left,
         right,
         sample_rate,
         detail,
         gain_override_db,
+        kept_frame_mask,
     )
+}
+
+pub fn kept_frame_mask_stereo(
+    left: &[f64],
+    right: &[f64],
+    sample_rate: u32,
+    gain_override_db: Option<f64>,
+) -> Result<Vec<bool>, DspError> {
+    let (_document, context) =
+        prepare_stereo(left, right, sample_rate, Detail::Compact, gain_override_db, None)?;
+    Ok(kept_frames_from_context(&context))
 }
 
 pub(crate) fn prepare_stereo(
@@ -159,6 +247,7 @@ pub(crate) fn prepare_stereo(
     sample_rate: u32,
     detail: Detail,
     gain_override_db: Option<f64>,
+    kept_frame_mask: Option<&[bool]>,
 ) -> Result<(Value, AnalysisContext), DspError> {
     if left.len() != right.len() {
         return Err(DspError::ChannelMismatch);
@@ -169,6 +258,7 @@ pub(crate) fn prepare_stereo(
         sample_rate,
         detail,
         gain_override_db,
+        kept_frame_mask,
         Source {
             format: None,
             channels_in: 2,
@@ -176,6 +266,15 @@ pub(crate) fn prepare_stereo(
             channels_truncated: false,
         },
     )
+}
+
+pub(crate) fn kept_frames_from_context(context: &AnalysisContext) -> Vec<bool> {
+    match context.stft.as_ref() {
+        Some(cached) if cached.left.n_frames > 0 => {
+            gate_frames(&cached.left.frame_ms, &cached.right.frame_ms).0
+        }
+        _ => Vec::new(),
+    }
 }
 
 struct Source {
@@ -206,6 +305,7 @@ fn report(
     sample_rate: u32,
     detail: Detail,
     gain_override_db: Option<f64>,
+    kept_frame_mask: Option<&[bool]>,
     source: Source,
 ) -> Result<(Value, AnalysisContext), DspError> {
     validate(&left, &right, sample_rate)?;
@@ -232,6 +332,9 @@ fn report(
     let crest = finite_diff(sample_peak_db, rms_db);
     let plr = finite_diff(true_peak_db, loud.integrated_lufs);
     let (pw_lufs, pw_crest, pw_plr) = peak_window(&loud, &left, &right, &env);
+    let ceiling = near_ceiling_density(&left, &right, sample_peak, duration);
+    let isp_overshoot = finite_diff(true_peak_db, sample_peak_db);
+    let lr_full = lr_balance_db(&left, &right);
 
     // Loudness above is the raw file. Spectral, mid/side, and sibilance use one
     // linear gain: the stem override when a mix bounce supplied it, otherwise
@@ -322,6 +425,12 @@ fn report(
             "STFT frame stepped down to {nperseg} samples because the 48 kHz buffer is shorter than 32768."
         ));
     }
+    if kept_frame_mask.is_some() {
+        notes.push(
+            "Spectrum and mid/side averages used the mix bounce kept-frame mask so this stem shares the bounce active frames."
+                .to_string(),
+        );
+    }
 
     let k_weighted_left = if gl.is_empty() {
         Vec::new()
@@ -355,9 +464,20 @@ fn report(
             cached,
             short_clip,
             detail,
+            kept_frame_mask,
         )?
     } else {
         Spectrum::empty(nperseg, short_clip)
+    };
+    let (body_lufs, lufs_lift, brightness_lift, width_lift) = if digital_silence {
+        (f64::NAN, f64::NAN, f64::NAN, f64::NAN)
+    } else {
+        tier2::section_contrast(&loud, n, sample_rate, &gl, &gr, pw_lufs)
+    };
+    let band_crest = if digital_silence {
+        [f64::NAN; 5]
+    } else {
+        tier2::band_crest_db(&gl, &gr)
     };
     // Time-domain stereo uses the same normalized 48 kHz buffers.
     let timed = if digital_silence {
@@ -407,6 +527,20 @@ fn report(
                 "crest_factor_db": json_num(pw_crest),
                 "plr_db": json_num(pw_plr),
             },
+            "near_ceiling_0_01db_count": ceiling.count_0_01,
+            "near_ceiling_0_01db_pct": json_num(ceiling.pct_0_01),
+            "near_ceiling_0_01db_per_minute": json_num(ceiling.per_min_0_01),
+            "near_ceiling_0_1db_count": ceiling.count_0_1,
+            "near_ceiling_0_1db_pct": json_num(ceiling.pct_0_1),
+            "near_ceiling_0_1db_per_minute": json_num(ceiling.per_min_0_1),
+            "isp_overshoot_db": json_num(isp_overshoot),
+            "body_window": tier2::body_window_json(body_lufs),
+            "section_contrast": tier2::section_contrast_json(lufs_lift, brightness_lift, width_lift),
+            "band_crest_db": if digital_silence {
+                tier2::empty_band_crest_json()
+            } else {
+                tier2::band_crest_json(&band_crest)
+            },
             "standard": "ITU-R BS.1770-4 integrated loudness and EBU Tech 3342 LRA via the pyloudnorm K-weighting and gating used by the mix-analyzer reference. True peak is a 4x Kaiser polyphase oversample (scipy resample_poly), not the BS.1770-4 48 kHz true-peak FIR.",
         },
         "normalization": {
@@ -427,6 +561,9 @@ fn report(
                 "side_max_30ms_db": json_num(timed.side_max_30ms_db),
                 "side_minus_mid_db": json_num(timed.side_minus_mid_db),
             },
+            "lr_balance_db": json_num(lr_full),
+            "lr_balance_octave_db": spectrum.lr_octave,
+            "mono_fold_loss_db": spectrum.mono_fold_loss,
         },
         "notes": notes,
     });
@@ -564,6 +701,8 @@ struct Spectrum {
     side_db: Value,
     side_minus_mid: Value,
     fine: Value,
+    lr_octave: Value,
+    mono_fold_loss: Value,
 }
 
 impl Spectrum {
@@ -584,11 +723,20 @@ impl Spectrum {
                 "sub_slope_db_per_oct": null,
                 "sub_slope_fit_hz": [25.0, 50.0],
                 "octave_summary_db": octave_summary_json(&[f64::NAN; 6]),
+                "third_octave_p95_db": null,
+                "third_octave_max_db": null,
+                "third_octave_prominence_db": null,
+                "band_window_s": 3.0,
+                "band_hop_s": 1.5,
+                "air_burstiness_12_20k_db": null,
+                "low_end_recovery_40_200_db": null,
             }),
             mid_db: Value::Null,
             side_db: Value::Null,
             side_minus_mid: Value::Null,
             fine: Value::Null,
+            lr_octave: octave_summary_json(&[f64::NAN; 6]),
+            mono_fold_loss: Value::Null,
         }
     }
 }
@@ -601,6 +749,7 @@ fn measure_spectrum(
     cached: &CachedStft,
     short_clip: bool,
     detail: Detail,
+    kept_frame_mask: Option<&[bool]>,
 ) -> Result<Spectrum, DspError> {
     let nperseg = cached.nperseg;
     let st_l = &cached.left;
@@ -608,7 +757,8 @@ fn measure_spectrum(
     if st_l.n_frames == 0 || st_l.freqs.is_empty() {
         return Ok(Spectrum::empty(nperseg, short_clip));
     }
-    let (keep, gate) = gate_frames(&st_l.frame_ms, &st_r.frame_ms);
+    let (keep, gate, used_bounce_mask) =
+        resolve_keep(&st_l.frame_ms, &st_r.frame_ms, kept_frame_mask);
     let n_freq = st_l.freqs.len();
     let n_frames = st_l.n_frames;
     let mean_l = mean_kept(&st_l.psd, n_freq, n_frames, &keep);
@@ -625,6 +775,8 @@ fn measure_spectrum(
     let psd_s = mean_kept(&st_s.psd, st_s.freqs.len(), st_s.n_frames, &keep);
 
     let lr = integrate(&st_l.freqs, &psd_avg, &THIRD_OCTAVE_HZ, 3.0, 48_000.0);
+    let left_bands = integrate(&st_l.freqs, &mean_l, &THIRD_OCTAVE_HZ, 3.0, 48_000.0);
+    let right_bands = integrate(&st_r.freqs, &mean_r, &THIRD_OCTAVE_HZ, 3.0, 48_000.0);
     let md = integrate(&st_m.freqs, &psd_m, &THIRD_OCTAVE_HZ, 3.0, 48_000.0);
     let sd = integrate(&st_s.freqs, &psd_s, &THIRD_OCTAVE_HZ, 3.0, 48_000.0);
     let smm: Vec<f64> = md
@@ -642,11 +794,28 @@ fn measure_spectrum(
     let tilt = log_slope(&lr.hz, &lr.db, 63.0, 16_000.0);
     let sub = log_slope(&lr.hz, &lr.db, 25.0, 50.0);
     let oct = octave_summary_db(&lr.hz, &lr.linear);
+    let left_oct = octave_summary_db(&left_bands.hz, &left_bands.linear);
+    let right_oct = octave_summary_db(&right_bands.hz, &right_bands.linear);
+    let mut lr_oct = [f64::NAN; 6];
+    for k in 0..6 {
+        lr_oct[k] = finite_diff(left_oct[k], right_oct[k]);
+    }
+    let prominence = band_prominence(&lr.db);
+    let (p95_db, max_db) = band_window_peaks(left, right);
+    let fold = tier2::mono_fold_loss_db(&left_bands.linear, &right_bands.linear, &md.linear);
+    let air_burstiness = tier2::air_burstiness_db(left, right);
+    let low_end_recovery = tier2::low_end_recovery_db(left, right);
 
     let fine = if detail == Detail::Fine {
         fine_block(left, right, kw_left, kw_right, &st_l.freqs, &psd_avg)
     } else {
         Value::Null
+    };
+
+    let method = if used_bounce_mask {
+        "Periodic Hann STFT, 50% hop, scipy-compatible PSD scaling with interior bins doubled, mix-bounce kept-frame mask, L/R power average. After gain to -14 LUFS and polyphase resample to 48000 Hz."
+    } else {
+        "Periodic Hann STFT, 50% hop, scipy-compatible PSD scaling with interior bins doubled, frame-RMS gated, L/R power average. After gain to -14 LUFS and polyphase resample to 48000 Hz."
     };
 
     Ok(Spectrum {
@@ -665,13 +834,153 @@ fn measure_spectrum(
             "sub_slope_db_per_oct": json_num(sub),
             "sub_slope_fit_hz": [25.0, 50.0],
             "octave_summary_db": octave_summary_json(&oct),
-            "method": "Periodic Hann STFT, 50% hop, scipy-compatible PSD scaling with interior bins doubled, frame-RMS gated, L/R power average. After gain to -14 LUFS and polyphase resample to 48000 Hz.",
+            "third_octave_p95_db": p95_db,
+            "third_octave_max_db": max_db,
+            "third_octave_prominence_db": json_nums(&prominence),
+            "band_window_s": 3.0,
+            "band_hop_s": 1.5,
+            "air_burstiness_12_20k_db": json_num(air_burstiness),
+            "low_end_recovery_40_200_db": json_num(low_end_recovery),
+            "method": method,
         }),
         mid_db: json_nums(&md.db),
         side_db: json_nums(&sd.db),
         side_minus_mid: json_nums(&smm),
         fine,
+        lr_octave: octave_summary_json(&lr_oct),
+        mono_fold_loss: tier2::mono_fold_json(&fold),
     })
+}
+
+struct NearCeiling {
+    count_0_01: u64,
+    pct_0_01: f64,
+    per_min_0_01: f64,
+    count_0_1: u64,
+    pct_0_1: f64,
+    per_min_0_1: f64,
+}
+
+fn near_ceiling_density(left: &[f64], right: &[f64], sample_peak: f64, duration_s: f64) -> NearCeiling {
+    let n = (left.len() + right.len()) as f64;
+    if sample_peak <= 0.0 || n <= 0.0 {
+        return NearCeiling {
+            count_0_01: 0,
+            pct_0_01: f64::NAN,
+            per_min_0_01: f64::NAN,
+            count_0_1: 0,
+            pct_0_1: f64::NAN,
+            per_min_0_1: f64::NAN,
+        };
+    }
+    let thr_0_01 = sample_peak * 10f64.powf(-0.01 / 20.0);
+    let thr_0_1 = sample_peak * 10f64.powf(-0.1 / 20.0);
+    let mut count_0_01 = 0u64;
+    let mut count_0_1 = 0u64;
+    for sample in left.iter().chain(right.iter()) {
+        let mag = sample.abs();
+        if mag + 1e-15 >= thr_0_1 {
+            count_0_1 += 1;
+        }
+        if mag + 1e-15 >= thr_0_01 {
+            count_0_01 += 1;
+        }
+    }
+    let minutes = if duration_s > 0.0 {
+        duration_s / 60.0
+    } else {
+        f64::NAN
+    };
+    NearCeiling {
+        count_0_01,
+        pct_0_01: 100.0 * count_0_01 as f64 / n,
+        per_min_0_01: if minutes.is_finite() && minutes > 0.0 {
+            count_0_01 as f64 / minutes
+        } else {
+            f64::NAN
+        },
+        count_0_1,
+        pct_0_1: 100.0 * count_0_1 as f64 / n,
+        per_min_0_1: if minutes.is_finite() && minutes > 0.0 {
+            count_0_1 as f64 / minutes
+        } else {
+            f64::NAN
+        },
+    }
+}
+
+fn lr_balance_db(left: &[f64], right: &[f64]) -> f64 {
+    finite_diff(db10(mean_square(left)), db10(mean_square(right)))
+}
+
+fn band_prominence(db: &[f64]) -> Vec<f64> {
+    let n = db.len();
+    let mut out = vec![f64::NAN; n];
+    for i in 0..n {
+        if !db[i].is_finite() {
+            continue;
+        }
+        let neighbor = if i == 0 {
+            db.get(1).copied().unwrap_or(f64::NAN)
+        } else if i + 1 == n {
+            db[i - 1]
+        } else if db[i - 1].is_finite() && db[i + 1].is_finite() {
+            0.5 * (db[i - 1] + db[i + 1])
+        } else {
+            f64::NAN
+        };
+        out[i] = finite_diff(db[i], neighbor);
+    }
+    out
+}
+
+fn band_window_peaks(left: &[f64], right: &[f64]) -> (Value, Value) {
+    let sr = 48_000.0;
+    let win = round_half_even(3.0 * sr).max(1) as usize;
+    let hop = round_half_even(1.5 * sr).max(1) as usize;
+    if left.len() < win || right.len() < win {
+        return (Value::Null, Value::Null);
+    }
+    let mut series = vec![Vec::new(); THIRD_OCTAVE_HZ.len()];
+    let mut start = 0usize;
+    while start + win <= left.len() {
+        let l = &left[start..start + win];
+        let r = &right[start..start + win];
+        let mut nperseg = 32_768usize;
+        if l.len() < nperseg {
+            nperseg = floor_pow2(l.len());
+        }
+        if nperseg >= 4 {
+            let sl = stft::stft_psd(l, sr, nperseg);
+            let srch = stft::stft_psd(r, sr, nperseg);
+            let (keep, _) = gate_frames(&sl.frame_ms, &srch.frame_ms);
+            let ml = mean_kept(&sl.psd, sl.freqs.len(), sl.n_frames, &keep);
+            let mr = mean_kept(&srch.psd, srch.freqs.len(), srch.n_frames, &keep);
+            let avg: Vec<f64> = ml
+                .iter()
+                .zip(mr.iter())
+                .map(|(a, b)| 0.5 * (a + b))
+                .collect();
+            let bands = integrate(&sl.freqs, &avg, &THIRD_OCTAVE_HZ, 3.0, sr);
+            for (k, level) in bands.db.iter().enumerate() {
+                series[k].push(*level);
+            }
+        }
+        start += hop;
+    }
+    let mut p95 = Vec::with_capacity(series.len());
+    let mut max = Vec::with_capacity(series.len());
+    for band in &series {
+        let finite: Vec<f64> = band.iter().copied().filter(|v| v.is_finite()).collect();
+        if finite.is_empty() {
+            p95.push(f64::NAN);
+            max.push(f64::NAN);
+        } else {
+            p95.push(percentile_linear(&finite, 95.0));
+            max.push(finite.iter().copied().fold(f64::NEG_INFINITY, f64::max));
+        }
+    }
+    (json_nums(&p95), json_nums(&max))
 }
 
 fn fine_block(
@@ -902,5 +1211,352 @@ mod tests {
             .iter()
             .map(|v| v.as_f64().expect("band level"))
             .collect()
+    }
+
+    fn tone(n: usize, hz: f64, amp: f64) -> Vec<f64> {
+        (0..n)
+            .map(|i| amp * (2.0 * std::f64::consts::PI * hz * i as f64 / 48_000.0).sin())
+            .collect()
+    }
+
+    #[test]
+    fn bounce_mask_stops_sparse_stem_gate_inflation() {
+        let n = 48_000 * 20;
+        let mut bounce_l = tone(n, 220.0, 0.25);
+        let mut bounce_r = bounce_l.clone();
+        // Sparse lead: silent for most of the bounce, loud long enough that
+        // the stem's own gate keeps ≥ 8 STFT frames instead of falling back
+        // to "keep every frame".
+        let mut stem_l = vec![0.0; n];
+        let burst = 48_000 * 4;
+        for i in (n - burst)..n {
+            stem_l[i] = 0.25 * (2.0 * std::f64::consts::PI * 880.0 * i as f64 / 48_000.0).sin();
+        }
+        let stem_r = stem_l.clone();
+        // Keep the bounce active across the whole file so its mask is dense.
+        for i in 0..n {
+            bounce_l[i] += 0.02 * (i as f64 * 0.01).sin();
+            bounce_r[i] += 0.02 * (i as f64 * 0.013).sin();
+        }
+        let mask = kept_frame_mask_stereo(&bounce_l, &bounce_r, 48_000, None).unwrap();
+        assert!(mask.iter().filter(|k| **k).count() >= 8);
+        let own = analyze_stereo(&stem_l, &stem_r, 48_000, Detail::Compact, Some(0.0)).unwrap();
+        let shared = analyze_stereo_with_mask(
+            &stem_l,
+            &stem_r,
+            48_000,
+            Detail::Compact,
+            Some(0.0),
+            Some(&mask),
+        )
+        .unwrap();
+        let own_peak = band_db(&own)
+            .into_iter()
+            .fold(f64::NEG_INFINITY, f64::max);
+        let shared_peak = band_db(&shared)
+            .into_iter()
+            .fold(f64::NEG_INFINITY, f64::max);
+        assert!(
+            own_peak > shared_peak + 2.0,
+            "own gate {own_peak} should inflate sparse stem vs bounce mask {shared_peak}"
+        );
+        // Standalone analysis still uses its own gate when no mask is supplied.
+        let standalone = analyze_stereo_with_mask(
+            &stem_l,
+            &stem_r,
+            48_000,
+            Detail::Compact,
+            Some(0.0),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            standalone["spectrum"]["third_octave_db"],
+            own["spectrum"]["third_octave_db"]
+        );
+        let text = shared.to_string();
+        assert!(!text.contains("kept_frame"));
+        assert!(!text.contains("\"pcm\""));
+    }
+
+    #[test]
+    fn localized_band_peaks_and_prominence_catch_a_ridge() {
+        let n = 48_000 * 8;
+        let mut left = tone(n, 200.0, 0.08);
+        let mut right = left.clone();
+        // A 1 s 4 kHz burst that a full-song LTAS would dilute.
+        for i in (48_000 * 3)..(48_000 * 4) {
+            let s = 0.35 * (2.0 * std::f64::consts::PI * 4000.0 * i as f64 / 48_000.0).sin();
+            left[i] += s;
+            right[i] += s;
+        }
+        let doc = analyze_stereo(&left, &right, 48_000, Detail::Compact, Some(0.0)).unwrap();
+        let ltas = band_db(&doc);
+        let p95: Vec<f64> = doc["spectrum"]["third_octave_p95_db"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_f64().unwrap())
+            .collect();
+        let max: Vec<f64> = doc["spectrum"]["third_octave_max_db"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_f64().unwrap())
+            .collect();
+        let prom: Vec<f64> = doc["spectrum"]["third_octave_prominence_db"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_f64().unwrap())
+            .collect();
+        let idx = THIRD_OCTAVE_HZ
+            .iter()
+            .position(|hz| (*hz - 4000.0).abs() < 0.1)
+            .unwrap();
+        assert_eq!(p95.len(), 31);
+        assert_eq!(max.len(), 31);
+        assert_eq!(prom.len(), 31);
+        assert!(max[idx] + 1e-9 >= p95[idx]);
+        assert!(
+            max[idx] > ltas[idx] + 1.0,
+            "localized max {} should exceed diluted LTAS {}",
+            max[idx],
+            ltas[idx]
+        );
+        assert!(
+            prom[idx] > 1.0,
+            "4 kHz ridge prominence {} should be positive",
+            prom[idx]
+        );
+        assert_eq!(doc["spectrum"]["band_window_s"], 3.0);
+        assert_eq!(doc["spectrum"]["band_hop_s"], 1.5);
+    }
+
+    #[test]
+    fn near_ceiling_density_and_isp_overshoot() {
+        let n = 48_000;
+        let mut left = vec![0.0; n];
+        let mut right = vec![0.0; n];
+        for i in 0..n {
+            let s = 0.5 * (2.0 * std::f64::consts::PI * 997.0 * i as f64 / 48_000.0).sin();
+            left[i] = s;
+            right[i] = s;
+        }
+        // Hard-clip a short stretch so many samples sit on the ceiling.
+        for i in 0..480 {
+            left[i] = 0.99;
+            right[i] = 0.99;
+        }
+        let doc = analyze_stereo(&left, &right, 48_000, Detail::Compact, None).unwrap();
+        let count_01 = doc["loudness"]["near_ceiling_0_01db_count"].as_u64().unwrap();
+        let count_1 = doc["loudness"]["near_ceiling_0_1db_count"].as_u64().unwrap();
+        assert!(count_01 >= 900, "clipped plateau count {count_01}");
+        assert!(count_1 >= count_01);
+        let pct = doc["loudness"]["near_ceiling_0_01db_pct"].as_f64().unwrap();
+        assert!(pct > 0.0 && pct < 100.0);
+        let per_min = doc["loudness"]["near_ceiling_0_01db_per_minute"]
+            .as_f64()
+            .unwrap();
+        assert!((per_min - count_01 as f64 * 60.0).abs() < 1e-6);
+        let isp = doc["loudness"]["isp_overshoot_db"].as_f64().unwrap();
+        let tp = doc["loudness"]["true_peak_dbtp"].as_f64().unwrap();
+        let sp = doc["loudness"]["sample_peak_dbfs"].as_f64().unwrap();
+        assert!((isp - (tp - sp)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn lr_balance_full_band_and_octaves() {
+        let n = 48_000 * 4;
+        let left = tone(n, 440.0, 0.2);
+        let right = tone(n, 440.0, 0.1);
+        let doc = analyze_stereo(&left, &right, 48_000, Detail::Compact, Some(0.0)).unwrap();
+        let full = doc["stereo"]["lr_balance_db"].as_f64().unwrap();
+        let expect = 20.0 * 2.0f64.log10();
+        assert!(
+            (full - expect).abs() < 0.05,
+            "full-band L-R {full} expected {expect}"
+        );
+        let oct = &doc["stereo"]["lr_balance_octave_db"];
+        for key in [
+            "sub_20_60",
+            "low_60_150",
+            "low_mid_150_500",
+            "mid_500_2000",
+            "presence_2000_6000",
+            "air_6000_20000",
+        ] {
+            assert!(oct.get(key).is_some(), "missing octave {key}");
+        }
+        let mid = oct["mid_500_2000"].as_f64().unwrap();
+        assert!(
+            (mid - expect).abs() < 0.4,
+            "mid octave L-R {mid} expected near {expect}"
+        );
+        let matched = analyze_stereo(&left, &left, 48_000, Detail::Compact, Some(0.0)).unwrap();
+        assert!(matched["stereo"]["lr_balance_db"].as_f64().unwrap().abs() < 1e-9);
+    }
+
+    fn fold_at(doc: &Value, hz: f64) -> f64 {
+        let idx = THIRD_OCTAVE_HZ
+            .iter()
+            .position(|f| (*f - hz).abs() < 0.1)
+            .unwrap();
+        doc["stereo"]["mono_fold_loss_db"][idx].as_f64().unwrap()
+    }
+
+    #[test]
+    fn mono_fold_loss_is_zero_in_phase_and_negative_when_inverted() {
+        let n = 48_000 * 4;
+        let tone = tone(n, 1000.0, 0.2);
+        let dual = analyze_stereo(&tone, &tone, 48_000, Detail::Compact, Some(0.0)).unwrap();
+        let in_phase = fold_at(&dual, 1000.0);
+        assert!(
+            in_phase.abs() < 0.15,
+            "in-phase dual-mono fold loss {in_phase} should sit near 0 dB"
+        );
+        let inverted: Vec<f64> = tone.iter().map(|s| -s).collect();
+        let flipped = analyze_stereo(&tone, &inverted, 48_000, Detail::Compact, Some(0.0)).unwrap();
+        let idx = THIRD_OCTAVE_HZ
+            .iter()
+            .position(|f| (*f - 1000.0).abs() < 0.1)
+            .unwrap();
+        match flipped["stereo"]["mono_fold_loss_db"][idx].as_f64() {
+            None => {}
+            Some(loss) => assert!(
+                loss < -20.0,
+                "polarity-inverted fold loss {loss} should show cancellation"
+            ),
+        }
+        assert_eq!(
+            dual["stereo"]["mono_fold_loss_db"].as_array().unwrap().len(),
+            31
+        );
+    }
+
+    #[test]
+    fn chorus_lift_exceeds_flat_arrangement() {
+        let n = 48_000 * 12;
+        let mut verse_l = vec![0.0; n];
+        let mut verse_r = vec![0.0; n];
+        let mut flat_l = vec![0.0; n];
+        for i in 0..n {
+            let t = i as f64 / 48_000.0;
+            let verse = 0.04 * (2.0 * std::f64::consts::PI * 220.0 * t).sin()
+                + 0.01 * (2.0 * std::f64::consts::PI * 4000.0 * t).sin();
+            verse_l[i] = verse;
+            verse_r[i] = verse;
+            flat_l[i] = 0.12 * (2.0 * std::f64::consts::PI * 220.0 * t).sin()
+                + 0.04 * (2.0 * std::f64::consts::PI * 4000.0 * t).sin();
+        }
+        // Last 4 s: louder, brighter, and wider.
+        for i in (48_000 * 8)..n {
+            let t = i as f64 / 48_000.0;
+            let body = 0.22 * (2.0 * std::f64::consts::PI * 220.0 * t).sin();
+            let air = 0.12 * (2.0 * std::f64::consts::PI * 4000.0 * t).sin();
+            verse_l[i] = body + air;
+            verse_r[i] = body - air;
+        }
+        let lifted = analyze_stereo(&verse_l, &verse_r, 48_000, Detail::Compact, Some(0.0)).unwrap();
+        let flat = analyze_stereo(&flat_l, &flat_l, 48_000, Detail::Compact, Some(0.0)).unwrap();
+        let lift = lifted["loudness"]["section_contrast"]["peak_vs_body_lufs"]
+            .as_f64()
+            .unwrap();
+        let flat_lift = flat["loudness"]["section_contrast"]["peak_vs_body_lufs"]
+            .as_f64()
+            .unwrap();
+        assert!(lift > 4.0, "chorus LUFS lift {lift}");
+        assert!(lift > flat_lift + 3.0, "lift {lift} vs flat {flat_lift}");
+        assert!(
+            flat_lift.abs() < 0.5,
+            "steady tone should not invent a chorus lift, got {flat_lift}"
+        );
+        let bright = lifted["loudness"]["section_contrast"]["peak_vs_body_brightness_db"]
+            .as_f64()
+            .unwrap();
+        let flat_bright = flat["loudness"]["section_contrast"]["peak_vs_body_brightness_db"]
+            .as_f64()
+            .unwrap();
+        assert!(bright > 3.0, "chorus brightness lift {bright}");
+        assert!(
+            flat_bright.abs() < 1.5,
+            "steady tone brightness lift {flat_bright}"
+        );
+        let width = lifted["loudness"]["section_contrast"]["peak_vs_body_width"]
+            .as_f64()
+            .unwrap();
+        assert!(width > 3.0, "chorus width lift {width}");
+        assert!(lifted["loudness"]["body_window"]["lufs"].as_f64().is_some());
+    }
+
+    #[test]
+    fn band_crest_separates_sine_from_impulses() {
+        let n = 48_000 * 4;
+        let sine = tone(n, 1000.0, 0.2);
+        let sine_doc = analyze_stereo(&sine, &sine, 48_000, Detail::Compact, Some(0.0)).unwrap();
+        let sine_crest = sine_doc["loudness"]["band_crest_db"]["mid_500_2000"]
+            .as_f64()
+            .unwrap();
+        assert!(
+            (sine_crest - 3.01).abs() < 1.0,
+            "1 kHz sine mid crest {sine_crest}"
+        );
+        let mut clicks = vec![0.0; n];
+        for i in (0..n).step_by(4_800) {
+            clicks[i] = 0.8;
+        }
+        let click_doc = analyze_stereo(&clicks, &clicks, 48_000, Detail::Compact, Some(0.0)).unwrap();
+        let click_crest = click_doc["loudness"]["band_crest_db"]["mid_500_2000"]
+            .as_f64()
+            .unwrap();
+        assert!(
+            click_crest > sine_crest + 6.0,
+            "impulse crest {click_crest} vs sine {sine_crest}"
+        );
+    }
+
+    #[test]
+    fn air_burstiness_and_low_end_recovery_track_modulation() {
+        let n = 48_000 * 4;
+        let mut hat_l = vec![0.0; n];
+        let mut fizz_l = vec![0.0; n];
+        for i in 0..n {
+            let t = i as f64 / 48_000.0;
+            fizz_l[i] = 0.08 * (2.0 * std::f64::consts::PI * 15_000.0 * t).sin();
+            let period = i % 4_800;
+            if period < 400 {
+                hat_l[i] = 0.25 * (2.0 * std::f64::consts::PI * 15_000.0 * t).sin();
+            }
+        }
+        let hats = analyze_stereo(&hat_l, &hat_l, 48_000, Detail::Compact, Some(0.0)).unwrap();
+        let fizz = analyze_stereo(&fizz_l, &fizz_l, 48_000, Detail::Compact, Some(0.0)).unwrap();
+        let hat_b = hats["spectrum"]["air_burstiness_12_20k_db"].as_f64().unwrap();
+        let fizz_b = fizz["spectrum"]["air_burstiness_12_20k_db"].as_f64().unwrap();
+        assert!(
+            hat_b > fizz_b + 6.0,
+            "hat burstiness {hat_b} vs fizz {fizz_b}"
+        );
+
+        let mut punch = vec![0.0; n];
+        let mut boom = vec![0.0; n];
+        for i in 0..n {
+            let t = i as f64 / 48_000.0;
+            boom[i] = 0.2 * (2.0 * std::f64::consts::PI * 80.0 * t).sin();
+            let period = i % 12_000;
+            let env = if period < 1_200 { 1.0 } else { 0.08 };
+            punch[i] = env * 0.25 * (2.0 * std::f64::consts::PI * 80.0 * t).sin();
+        }
+        let punch_doc = analyze_stereo(&punch, &punch, 48_000, Detail::Compact, Some(0.0)).unwrap();
+        let boom_doc = analyze_stereo(&boom, &boom, 48_000, Detail::Compact, Some(0.0)).unwrap();
+        let punch_m = punch_doc["spectrum"]["low_end_recovery_40_200_db"]
+            .as_f64()
+            .unwrap();
+        let boom_m = boom_doc["spectrum"]["low_end_recovery_40_200_db"]
+            .as_f64()
+            .unwrap();
+        assert!(
+            punch_m > boom_m + 6.0,
+            "punch modulation {punch_m} vs boom {boom_m}"
+        );
     }
 }
