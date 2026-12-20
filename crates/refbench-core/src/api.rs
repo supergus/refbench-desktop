@@ -113,3 +113,203 @@ fn urlencoding(value: &str) -> String {
 pub fn load() -> Config {
     config::load()
 }
+
+/// Curated reference bundle shown in the desktop picker.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CollectionChoice {
+    pub slug: String,
+    pub name: String,
+    pub genre: Option<String>,
+    pub era: Option<String>,
+    pub n_tracks: i64,
+}
+
+impl CollectionChoice {
+    pub fn label(&self) -> String {
+        let genre = self
+            .genre
+            .as_deref()
+            .filter(|value| !value.is_empty())
+            .unwrap_or("mixed");
+        let era = self
+            .era
+            .as_deref()
+            .filter(|value| !value.is_empty())
+            .unwrap_or("mixed");
+        format!(
+            "{} ({}, {}, {} tracks)",
+            self.name, genre, era, self.n_tracks
+        )
+    }
+}
+
+/// Catalog track shown in the desktop search results.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrackChoice {
+    pub id: String,
+    pub title: String,
+    pub artist: String,
+    pub genre: Option<String>,
+    pub era: Option<String>,
+}
+
+impl TrackChoice {
+    pub fn label(&self) -> String {
+        let genre = self
+            .genre
+            .as_deref()
+            .filter(|value| !value.is_empty())
+            .unwrap_or("mixed");
+        let era = self
+            .era
+            .as_deref()
+            .filter(|value| !value.is_empty())
+            .unwrap_or("mixed");
+        format!("{} — {} ({}, {})", self.title, self.artist, genre, era)
+    }
+}
+
+/// Read-only catalog list. Uses the signed-in session or saved API key.
+pub fn list_collections(config: &Config) -> Result<Vec<CollectionChoice>, String> {
+    let body = request(config, "GET", "/v1/collections", &[], None)?;
+    parse_collections(&body)
+}
+
+/// Read-only catalog search. `limit` is capped at 20 to match the desktop picker.
+pub fn search_tracks(config: &Config, query: &str, limit: u32) -> Result<Vec<TrackChoice>, String> {
+    let q = query.trim();
+    if q.is_empty() {
+        return Err("enter a track title, artist, or album to search".into());
+    }
+    let limit = limit.clamp(1, 20);
+    let body = request(
+        config,
+        "GET",
+        "/v1/tracks",
+        &[("q", q.to_string()), ("limit", limit.to_string())],
+        None,
+    )?;
+    parse_tracks(&body)
+}
+
+pub fn parse_collections(body: &Value) -> Result<Vec<CollectionChoice>, String> {
+    let items = body
+        .get("items")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "collections response is missing items".to_string())?;
+    let mut out = Vec::new();
+    for item in items {
+        let slug = item
+            .get("slug")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if slug.is_empty() {
+            continue;
+        }
+        let name = item
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .unwrap_or(slug.as_str())
+            .to_string();
+        out.push(CollectionChoice {
+            slug,
+            name,
+            genre: optional_text(item, "genre"),
+            era: optional_text(item, "era"),
+            n_tracks: item
+                .get("n_tracks")
+                .and_then(Value::as_i64)
+                .or_else(|| item.get("n").and_then(Value::as_i64))
+                .unwrap_or(0),
+        });
+    }
+    Ok(out)
+}
+
+pub fn parse_tracks(body: &Value) -> Result<Vec<TrackChoice>, String> {
+    let items = body
+        .get("items")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "tracks response is missing items".to_string())?;
+    let mut out = Vec::new();
+    for item in items {
+        let id = item
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if id.is_empty() {
+            continue;
+        }
+        out.push(TrackChoice {
+            id,
+            title: item
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("Untitled")
+                .to_string(),
+            artist: item
+                .get("artist")
+                .and_then(Value::as_str)
+                .unwrap_or("Unknown artist")
+                .to_string(),
+            genre: optional_text(item, "genre"),
+            era: optional_text(item, "era"),
+        });
+    }
+    Ok(out)
+}
+
+fn optional_text(item: &Value, key: &str) -> Option<String> {
+    item.get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn parse_collections_reads_bundle_labels() {
+        let items = parse_collections(&json!({
+            "items": [{
+                "slug": "example-loud-rock",
+                "name": "Example loud rock",
+                "genre": "rock",
+                "era": "1990s",
+                "n_tracks": 4
+            }],
+            "total": 1
+        }))
+        .unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(
+            items[0].label(),
+            "Example loud rock (rock, 1990s, 4 tracks)"
+        );
+    }
+
+    #[test]
+    fn parse_tracks_reads_search_labels() {
+        let items = parse_tracks(&json!({
+            "items": [{
+                "id": "ex_rock_01",
+                "title": "Night Bus",
+                "artist": "Example Artist",
+                "genre": "rock",
+                "era": "1990s"
+            }]
+        }))
+        .unwrap();
+        assert_eq!(items[0].id, "ex_rock_01");
+        assert_eq!(items[0].label(), "Night Bus — Example Artist (rock, 1990s)");
+    }
+}

@@ -12,7 +12,9 @@ pub mod open;
 pub mod report;
 pub mod sync;
 
+pub use api::{list_collections, search_tracks, CollectionChoice, TrackChoice};
 pub use job::{
     finish_pending_job, run_analyze_job, AnalyzeJobOutcome, AnalyzeJobRequest, AnalyzeJobResult,
     JobProgress, PendingAnalyze,
 };
+pub use sync::ReferenceTarget;

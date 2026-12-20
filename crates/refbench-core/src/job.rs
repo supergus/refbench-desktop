@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::config;
 use crate::report::{self, Written};
-use crate::sync::{self, stem_entry, stem_name};
+use crate::sync::{self, stem_entry, stem_name, ReferenceTarget};
 
 #[derive(Clone, Debug)]
 pub struct AnalyzeJobRequest {
@@ -21,6 +21,8 @@ pub struct AnalyzeJobRequest {
     pub sync: bool,
     /// When false, `warn_mismatch` pauses and returns [`AnalyzeJobOutcome::WarnMismatch`].
     pub allow_warn_mismatch: bool,
+    /// Optional GUI reference bundle or track. CLI jobs leave this unset.
+    pub reference_target: ReferenceTarget,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -167,10 +169,7 @@ pub fn run_analyze_job(
             "warn_mismatch" if !request.allow_warn_mismatch => {
                 let pending =
                     measure_pending(request, document, integrity.clone(), &mut on_progress)?;
-                return Ok(AnalyzeJobOutcome::WarnMismatch {
-                    integrity,
-                    pending,
-                });
+                return Ok(AnalyzeJobOutcome::WarnMismatch { integrity, pending });
             }
             _ => {}
         }
@@ -200,8 +199,17 @@ pub fn finish_pending_job(
     if !pending.stem_integrity.is_null() {
         pending.document["stem_integrity"] = pending.stem_integrity.clone();
     }
-    let written = report::write_reports(&pending.request.mix, &pending.document, None)?;
-    for (path, payload) in pending.request.stems.iter().zip(pending.stem_payloads.iter()) {
+    let mut report_document = pending.document.clone();
+    if let Some(target) = pending.request.reference_target.report_json() {
+        report_document["reference_target"] = target;
+    }
+    let written = report::write_reports(&pending.request.mix, &report_document, None)?;
+    for (path, payload) in pending
+        .request
+        .stems
+        .iter()
+        .zip(pending.stem_payloads.iter())
+    {
         if let Some(vector) = payload.get("vector") {
             report::write_reports(path, vector, None)?;
         }
@@ -239,6 +247,7 @@ pub fn finish_pending_job(
             label,
             &pending.stem_payloads,
             integrity,
+            &pending.request.reference_target,
         ) {
             Ok(summary) => {
                 sync_summary = Some(summary);

@@ -16,22 +16,39 @@ use refbench_app::theme;
 use refbench_core::config::{self, Config};
 use refbench_core::oauth::{self, LoginOptions};
 use refbench_core::{
-    finish_pending_job, open, run_analyze_job, AnalyzeJobOutcome, AnalyzeJobRequest, JobProgress,
-    PendingAnalyze,
+    finish_pending_job, list_collections, open, run_analyze_job, search_tracks, AnalyzeJobOutcome,
+    AnalyzeJobRequest, CollectionChoice, JobProgress, PendingAnalyze, ReferenceTarget, TrackChoice,
 };
 
 const PRIVACY_NOTE: &str =
     "Audio stays 100% local — only the analysis is passed to RefBench servers.";
 const DETAIL_FONT_SIZE: f32 = 14.0;
 const HEADER_ICON_SIZE: f32 = 32.0;
-const LOGIN_PERSIST_NOTE: &str =
-    "After logging in, you may close the app. Login status will persist until you open the app again and explicitly log out.";
+const LOGIN_PERSIST_NOTE_LEAD: &str = "After logging in, you may close the app.";
+const LOGIN_PERSIST_NOTE_TAIL: &str =
+    "Login status will persist until you open the app again and explicitly log out.";
+const SIGNED_OUT_REFERENCE_HINT: &str =
+    "Sign in to browse reference bundles and tracks, or let your agent pick later.";
+const PROJECT_LABEL_WIDTH: f32 = 118.0;
+const PROJECT_FIELD_WIDTH: f32 = 280.0;
 
 enum WorkerMsg {
     Progress(JobProgress),
     AnalyzeDone(Result<AnalyzeJobOutcome, String>),
     FinishDone(Result<refbench_core::AnalyzeJobResult, String>),
     LoginDone(Result<Config, String>),
+}
+
+enum CatalogMsg {
+    Collections(Result<Vec<CollectionChoice>, String>),
+    Tracks(Result<Vec<TrackChoice>, String>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReferenceMode {
+    Agent,
+    Bundle,
+    Track,
 }
 
 pub struct RefBenchApp {
@@ -46,6 +63,18 @@ pub struct RefBenchApp {
     drop_error: Option<String>,
     pending: Option<PendingAnalyze>,
     icon_texture: Option<egui::TextureHandle>,
+    reference_mode: ReferenceMode,
+    collections: Vec<CollectionChoice>,
+    collections_loading: bool,
+    collections_error: Option<String>,
+    selected_collection: Option<String>,
+    track_query: String,
+    track_results: Vec<TrackChoice>,
+    track_searching: bool,
+    track_error: Option<String>,
+    selected_track: Option<TrackChoice>,
+    collections_rx: Option<Receiver<CatalogMsg>>,
+    tracks_rx: Option<Receiver<CatalogMsg>>,
 }
 
 impl RefBenchApp {
@@ -70,6 +99,18 @@ impl RefBenchApp {
             drop_error: None,
             pending: None,
             icon_texture: None,
+            reference_mode: ReferenceMode::Agent,
+            collections: Vec::new(),
+            collections_loading: false,
+            collections_error: None,
+            selected_collection: None,
+            track_query: String::new(),
+            track_results: Vec::new(),
+            track_searching: false,
+            track_error: None,
+            selected_track: None,
+            collections_rx: None,
+            tracks_rx: None,
         }
     }
 
@@ -80,6 +121,129 @@ impl RefBenchApp {
     fn busy(&self) -> bool {
         matches!(self.analyze, AnalyzeState::Running { .. })
             || matches!(self.login, LoginState::Waiting)
+    }
+
+    fn poll_catalog(&mut self, ctx: &egui::Context) {
+        if let Some(rx) = self.collections_rx.as_ref() {
+            match rx.try_recv() {
+                Ok(CatalogMsg::Collections(result)) => {
+                    self.collections_rx = None;
+                    self.collections_loading = false;
+                    match result {
+                        Ok(items) => {
+                            self.collections = items;
+                            self.collections_error = None;
+                            if self.selected_collection.as_ref().is_some_and(|slug| {
+                                !self.collections.iter().any(|item| item.slug == *slug)
+                            }) {
+                                self.selected_collection = None;
+                            }
+                        }
+                        Err(err) => self.collections_error = Some(err),
+                    }
+                    ctx.request_repaint();
+                }
+                Ok(CatalogMsg::Tracks(_)) => {}
+                Err(TryRecvError::Empty) => ctx.request_repaint(),
+                Err(TryRecvError::Disconnected) => {
+                    self.collections_rx = None;
+                    self.collections_loading = false;
+                }
+            }
+        }
+        if let Some(rx) = self.tracks_rx.as_ref() {
+            match rx.try_recv() {
+                Ok(CatalogMsg::Tracks(result)) => {
+                    self.tracks_rx = None;
+                    self.track_searching = false;
+                    match result {
+                        Ok(items) => {
+                            self.track_results = items;
+                            self.track_error = None;
+                        }
+                        Err(err) => {
+                            self.track_results.clear();
+                            self.track_error = Some(err);
+                        }
+                    }
+                    ctx.request_repaint();
+                }
+                Ok(CatalogMsg::Collections(_)) => {}
+                Err(TryRecvError::Empty) => ctx.request_repaint(),
+                Err(TryRecvError::Disconnected) => {
+                    self.tracks_rx = None;
+                    self.track_searching = false;
+                }
+            }
+        }
+    }
+
+    fn load_collections(&mut self, ctx: &egui::Context) {
+        if !self.signed_in() || self.collections_loading {
+            return;
+        }
+        self.collections_loading = true;
+        self.collections_error = None;
+        let (tx, rx) = mpsc::channel();
+        self.collections_rx = Some(rx);
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            let result = list_collections(&config::load());
+            let _ = tx.send(CatalogMsg::Collections(result));
+            ctx.request_repaint();
+        });
+    }
+
+    fn search_reference_tracks(&mut self, ctx: &egui::Context) {
+        if !self.signed_in() || self.track_searching {
+            return;
+        }
+        let query = self.track_query.trim().to_string();
+        if query.is_empty() {
+            self.track_error = Some("Enter a track title, artist, or album.".into());
+            return;
+        }
+        self.track_searching = true;
+        self.track_error = None;
+        let (tx, rx) = mpsc::channel();
+        self.tracks_rx = Some(rx);
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            let result = search_tracks(&config::load(), &query, 20);
+            let _ = tx.send(CatalogMsg::Tracks(result));
+            ctx.request_repaint();
+        });
+    }
+
+    fn reference_target(&self) -> ReferenceTarget {
+        match self.reference_mode {
+            ReferenceMode::Agent => ReferenceTarget::agent(),
+            ReferenceMode::Bundle => self
+                .selected_collection
+                .as_deref()
+                .filter(|slug| !slug.is_empty())
+                .map(ReferenceTarget::bundle)
+                .unwrap_or_else(ReferenceTarget::agent),
+            ReferenceMode::Track => self
+                .selected_track
+                .as_ref()
+                .map(|track| ReferenceTarget::track(track.id.clone(), track.label()))
+                .unwrap_or_else(ReferenceTarget::agent),
+        }
+    }
+
+    fn clear_reference_catalog(&mut self) {
+        self.collections.clear();
+        self.collections_loading = false;
+        self.collections_error = None;
+        self.selected_collection = None;
+        self.track_results.clear();
+        self.track_searching = false;
+        self.track_error = None;
+        self.selected_track = None;
+        self.collections_rx = None;
+        self.tracks_rx = None;
+        self.reference_mode = ReferenceMode::Agent;
     }
 
     fn poll_worker(&mut self, ctx: &egui::Context) {
@@ -137,6 +301,7 @@ impl RefBenchApp {
                             self.login = finish_login_ok(self.config.email.clone());
                             self.sync_enabled = true;
                             self.error = None;
+                            self.load_collections(ctx);
                         }
                         Err(err) => {
                             self.login = finish_login_err(err.clone());
@@ -220,6 +385,7 @@ impl RefBenchApp {
             label: Some(self.files.revision_label.clone()),
             sync: self.signed_in() && self.sync_enabled,
             allow_warn_mismatch: false,
+            reference_target: self.reference_target(),
         };
         self.pending = None;
         self.analyze = start_analyze();
@@ -270,6 +436,15 @@ impl RefBenchApp {
 impl eframe::App for RefBenchApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_worker(ctx);
+        self.poll_catalog(ctx);
+        if self.signed_in()
+            && self.collections.is_empty()
+            && !self.collections_loading
+            && self.collections_error.is_none()
+            && self.collections_rx.is_none()
+        {
+            self.load_collections(ctx);
+        }
         self.handle_dropped_files(ctx);
         let hovering = ctx.input(|input| !input.raw.hovered_files.is_empty());
 
@@ -280,6 +455,8 @@ impl eframe::App for RefBenchApp {
                     self.header(ui, ctx);
                     ui.add_space(10.0);
                     self.drop_slots(ui);
+                    ui.add_space(10.0);
+                    self.reference_target_section(ui, ctx);
                     ui.add_space(10.0);
                     self.project_fields(ui);
                     ui.add_space(12.0);
@@ -354,6 +531,7 @@ impl RefBenchApp {
                                 self.config = config;
                                 self.login = sign_out();
                                 self.sync_enabled = false;
+                                self.clear_reference_catalog();
                             }
                             Err(err) => self.error = Some(err),
                         }
@@ -390,7 +568,12 @@ impl RefBenchApp {
                 .size(DETAIL_FONT_SIZE),
         );
         ui.label(
-            RichText::new(LOGIN_PERSIST_NOTE)
+            RichText::new(LOGIN_PERSIST_NOTE_LEAD)
+                .color(theme::MUTED)
+                .size(DETAIL_FONT_SIZE),
+        );
+        ui.label(
+            RichText::new(LOGIN_PERSIST_NOTE_TAIL)
                 .color(theme::MUTED)
                 .size(DETAIL_FONT_SIZE),
         );
@@ -501,28 +684,221 @@ impl RefBenchApp {
         }
     }
 
-    fn project_fields(&mut self, ui: &mut egui::Ui) {
+    fn reference_target_section(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        ui.label(
+            RichText::new("Reference Target (Optional)")
+                .color(theme::AMBER)
+                .strong(),
+        );
+        egui::Frame::none()
+            .fill(theme::PANEL)
+            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+            .inner_margin(10.0)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    self.reference_mode_pill(ui, ReferenceMode::Agent, "Let my agent pick");
+                    self.reference_mode_pill(ui, ReferenceMode::Bundle, "Reference Bundle");
+                    self.reference_mode_pill(ui, ReferenceMode::Track, "Reference Track");
+                });
+                if !self.signed_in() {
+                    ui.label(
+                        RichText::new(SIGNED_OUT_REFERENCE_HINT)
+                            .color(theme::MUTED)
+                            .size(DETAIL_FONT_SIZE),
+                    );
+                    return;
+                }
+                match self.reference_mode {
+                    ReferenceMode::Agent => {
+                        ui.label(
+                            RichText::new(
+                                "Your agent will choose a reference bundle or track in chat.",
+                            )
+                            .color(theme::MUTED)
+                            .size(DETAIL_FONT_SIZE),
+                        );
+                    }
+                    ReferenceMode::Bundle => self.bundle_picker(ui, ctx),
+                    ReferenceMode::Track => self.track_picker(ui, ctx),
+                }
+            });
+    }
+
+    fn reference_mode_pill(&mut self, ui: &mut egui::Ui, mode: ReferenceMode, label: &str) {
+        let selected = self.reference_mode == mode;
+        let text = RichText::new(label)
+            .size(DETAIL_FONT_SIZE)
+            .color(if selected {
+                Color32::from_rgb(0x14, 0x10, 0x0A)
+            } else {
+                theme::TEXT
+            });
+        let button = egui::Button::new(text)
+            .fill(if selected { theme::AMBER } else { theme::ELEV })
+            .stroke(egui::Stroke::new(
+                1.0,
+                if selected {
+                    theme::AMBER
+                } else {
+                    theme::BORDER
+                },
+            ));
+        if ui.add(button).clicked() {
+            self.reference_mode = mode;
+            if mode == ReferenceMode::Bundle
+                && self.signed_in()
+                && self.collections.is_empty()
+                && !self.collections_loading
+            {
+                self.load_collections(ui.ctx());
+            }
+        }
+    }
+
+    fn bundle_picker(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         ui.horizontal(|ui| {
-            ui.label("Project Title");
-            let response = ui.add(
-                egui::TextEdit::singleline(&mut self.files.project_title)
-                    .hint_text("Night Bus")
-                    .desired_width(260.0),
-            );
-            if response.changed() {
-                self.files.title_is_auto = false;
+            if self.collections_loading {
+                ui.label(
+                    RichText::new("Loading reference bundles…")
+                        .color(theme::CYAN)
+                        .size(DETAIL_FONT_SIZE),
+                );
+            } else {
+                let selected_label = self
+                    .selected_collection
+                    .as_ref()
+                    .and_then(|slug| self.collections.iter().find(|item| item.slug == *slug))
+                    .map(CollectionChoice::label)
+                    .unwrap_or_else(|| "Choose a reference bundle".to_string());
+                egui::ComboBox::from_id_salt("reference-bundle")
+                    .selected_text(selected_label)
+                    .width(ui.available_width() - 88.0)
+                    .show_ui(ui, |ui| {
+                        for item in &self.collections {
+                            ui.selectable_value(
+                                &mut self.selected_collection,
+                                Some(item.slug.clone()),
+                                item.label(),
+                            );
+                        }
+                    });
+            }
+            if ui.button("Refresh").clicked() {
+                self.load_collections(ctx);
             }
         });
-        ui.horizontal(|ui| {
-            ui.label("Revision Label");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.files.revision_label)
-                    .hint_text("v1, Mix 2")
-                    .desired_width(180.0),
+        if let Some(err) = &self.collections_error {
+            ui.label(
+                RichText::new(err)
+                    .color(theme::CRITICAL)
+                    .size(DETAIL_FONT_SIZE),
             );
+        } else if !self.collections_loading && self.collections.is_empty() {
+            ui.label(
+                RichText::new("No reference bundles are available yet.")
+                    .color(theme::MUTED)
+                    .size(DETAIL_FONT_SIZE),
+            );
+        }
+    }
+
+    fn track_picker(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        ui.horizontal(|ui| {
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut self.track_query)
+                    .hint_text("Search title, artist, or album")
+                    .desired_width(280.0),
+            );
+            let enter =
+                response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+            if ui.button("Search").clicked() || enter {
+                self.search_reference_tracks(ctx);
+            }
         });
+        if self.track_searching {
+            ui.label(
+                RichText::new("Searching reference tracks…")
+                    .color(theme::CYAN)
+                    .size(DETAIL_FONT_SIZE),
+            );
+        }
+        if let Some(err) = &self.track_error {
+            ui.label(
+                RichText::new(err)
+                    .color(theme::CRITICAL)
+                    .size(DETAIL_FONT_SIZE),
+            );
+        }
+        let mut picked = None;
+        for track in &self.track_results {
+            if ui
+                .selectable_label(
+                    self.selected_track
+                        .as_ref()
+                        .is_some_and(|selected| selected.id == track.id),
+                    track.label(),
+                )
+                .clicked()
+            {
+                picked = Some(track.clone());
+            }
+        }
+        if let Some(track) = picked {
+            self.selected_track = Some(track);
+        }
+        if let Some(label) = self.selected_track.as_ref().map(TrackChoice::label) {
+            let mut clear = false;
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!("Selected: {label}"))
+                        .color(theme::OK)
+                        .size(DETAIL_FONT_SIZE),
+                );
+                if ui.button("Clear").clicked() {
+                    clear = true;
+                }
+            });
+            if clear {
+                self.selected_track = None;
+            }
+        }
+    }
+
+    fn project_fields(&mut self, ui: &mut egui::Ui) {
+        egui::Grid::new("project-fields")
+            .num_columns(2)
+            .spacing([10.0, 8.0])
+            .min_col_width(PROJECT_LABEL_WIDTH)
+            .show(ui, |ui| {
+                ui.add_sized(
+                    [PROJECT_LABEL_WIDTH, 20.0],
+                    egui::Label::new(RichText::new("Project Title").size(DETAIL_FONT_SIZE)),
+                );
+                let response = ui.add(
+                    egui::TextEdit::singleline(&mut self.files.project_title)
+                        .hint_text("Night Bus")
+                        .desired_width(PROJECT_FIELD_WIDTH),
+                );
+                if response.changed() {
+                    self.files.title_is_auto = false;
+                }
+                ui.end_row();
+                ui.add_sized(
+                    [PROJECT_LABEL_WIDTH, 20.0],
+                    egui::Label::new(RichText::new("Revision Label").size(DETAIL_FONT_SIZE)),
+                );
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.files.revision_label)
+                        .hint_text("v1, Mix 2")
+                        .desired_width(PROJECT_FIELD_WIDTH),
+                );
+                ui.end_row();
+            });
         ui.add_enabled_ui(self.signed_in(), |ui| {
-            ui.checkbox(&mut self.sync_enabled, "Sync analysis to RefBench account");
+            ui.checkbox(
+                &mut self.sync_enabled,
+                RichText::new("Sync analysis to RefBench account").size(DETAIL_FONT_SIZE),
+            );
         });
         if !self.signed_in() {
             ui.label(
