@@ -16,6 +16,7 @@ use refbench_app::job_state::{
     finish_login_ok, has_analyze_destination, sign_out, start_analyze, start_login, warn_summary,
     AnalyzeState, LoginState, NO_OUTPUT_DESTINATION_HINT,
 };
+use refbench_app::project_fields::{optional_field_value, PROJECT_TITLE_HINT, REVISION_LABEL_HINT};
 use refbench_app::theme;
 use refbench_core::config::{self, Config};
 use refbench_core::oauth::{self, LoginOptions};
@@ -439,8 +440,8 @@ impl RefBenchApp {
         let request = AnalyzeJobRequest {
             mix,
             stems: self.files.stems.clone(),
-            project_title: Some(self.files.project_title.clone()),
-            label: Some(self.files.revision_label.clone()),
+            project_title: optional_field_value(&self.files.project_title).map(str::to_string),
+            label: optional_field_value(&self.files.revision_label).map(str::to_string),
             sync: self.signed_in() && self.sync_enabled,
             allow_warn_mismatch: false,
             reference_target: self.reference_target(),
@@ -895,7 +896,8 @@ impl RefBenchApp {
         ui.horizontal(|ui| {
             let response = ui.add(
                 egui::TextEdit::singleline(&mut self.track_query)
-                    .hint_text("Search title, artist, or album")
+                    .hint_text(muted_hint("Search title, artist, or album"))
+                    .text_color(theme::TEXT)
                     .desired_width(280.0),
             );
             let enter =
@@ -963,7 +965,8 @@ impl RefBenchApp {
                 left_justified_label(ui, PROJECT_LABELS[0], label_width);
                 let response = ui.add(
                     egui::TextEdit::singleline(&mut self.files.project_title)
-                        .hint_text("Night Bus")
+                        .hint_text(muted_hint(PROJECT_TITLE_HINT))
+                        .text_color(theme::TEXT)
                         .desired_width(PROJECT_FIELD_WIDTH),
                 );
                 if response.changed() {
@@ -973,7 +976,8 @@ impl RefBenchApp {
                 left_justified_label(ui, PROJECT_LABELS[1], label_width);
                 ui.add(
                     egui::TextEdit::singleline(&mut self.files.revision_label)
-                        .hint_text("v1, Mix 2")
+                        .hint_text(muted_hint(REVISION_LABEL_HINT))
+                        .text_color(theme::TEXT)
                         .desired_width(PROJECT_FIELD_WIDTH),
                 );
                 ui.end_row();
@@ -1179,6 +1183,13 @@ impl RefBenchApp {
         }
         let _ = Sense::hover();
     }
+}
+
+/// egui 0.29 bakes `override_text_color` into hint galleys, so a plain `&str`
+/// hint paints as bright entered text. An explicit muted color keeps placeholders
+/// distinct; typed text still uses [`theme::TEXT`].
+fn muted_hint(text: &'static str) -> RichText {
+    RichText::new(text).color(theme::MUTED)
 }
 
 fn project_label_width(ui: &egui::Ui) -> f32 {

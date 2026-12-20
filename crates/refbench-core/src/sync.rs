@@ -487,6 +487,9 @@ mod tests {
             "compact payload was {} bytes",
             encoded.len()
         );
+        let blank = build_sync_payload(source, &vector, Some("  "), Some(""), None, None);
+        assert!(blank.get("project_title").is_none());
+        assert!(blank.get("label").is_none());
         let windows = Path::new(r"C:\Users\Chris\My Mixes\bounce.WAV");
         assert_eq!(basename_only(windows), "bounce.WAV");
     }

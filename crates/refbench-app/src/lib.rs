@@ -6,6 +6,7 @@
 pub mod drop;
 pub mod icon;
 pub mod job_state;
+pub mod project_fields;
 pub mod theme;
 
 pub use drop::{
@@ -17,4 +18,8 @@ pub use drop::{
 pub use icon::{decode_app_icon, DecodedIcon};
 pub use job_state::{
     has_analyze_destination, AnalyzeState, LoginState, NO_OUTPUT_DESTINATION_HINT,
+};
+pub use project_fields::{
+    optional_field_value, visible_project_field, VisibleProjectField, PROJECT_TITLE_HINT,
+    REVISION_LABEL_HINT,
 };
