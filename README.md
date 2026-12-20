@@ -84,7 +84,7 @@ OAuth 2.1 PKCE S256 login lives in `crates/refbench-core/src/oauth.rs`:
 
 - optional `api_key`
 - OAuth `oauth_access_token`, `oauth_refresh_token`, `oauth_expires_at`, `oauth_client_id`, `oauth_redirect_uri`
-- `api_url`, `mcp_url`, `email`, `auto_sync`
+- `api_url`, `mcp_url`, `email`, `auto_sync`, `save_local_copy`, `sync_analysis`
 
 On Unix the file is written with mode `0o600`. `refbench config` prints whether a key or OAuth session is stored; it never prints the secret values. The public client registers at login time. These crates do not embed a client secret, API key, or pepper.
 

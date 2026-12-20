@@ -2,9 +2,12 @@
 
 use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-#[derive(Clone, Debug, Default, PartialEq)]
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct FileConfig {
     pub api_url: Option<String>,
     pub api_key: Option<String>,
@@ -17,6 +20,10 @@ pub struct FileConfig {
     pub email: Option<String>,
     pub auto_sync: Option<bool>,
     pub aac_check: Option<bool>,
+    /// GUI: write `.refbench.json` next to the audio. Omitted means true.
+    pub save_local_copy: Option<bool>,
+    /// GUI: sync after analyze. Omitted means true after the first sign-in.
+    pub sync_analysis: Option<bool>,
 }
 
 #[derive(Clone, Debug)]
@@ -34,6 +41,10 @@ pub struct Config {
     pub auto_sync: Option<bool>,
     /// Opt-in local AAC-256 true-peak check. Default off when omitted.
     pub aac_check: bool,
+    /// Write local analytics next to the audio files. Default on when omitted.
+    pub save_local_copy: bool,
+    /// Saved GUI sync-checkbox preference. `None` means the key was omitted.
+    pub sync_analysis: Option<bool>,
     pub path: PathBuf,
 }
 
@@ -123,7 +134,36 @@ pub fn clear_oauth() -> Result<Config, String> {
     Ok(load())
 }
 
+/// Persist desktop GUI checkbox preferences without touching credentials.
+///
+/// `sync_analysis` is written only when `Some`, so a signed-out close does not
+/// overwrite a previously saved sync choice.
+pub fn save_gui_preferences(
+    save_local_copy: bool,
+    sync_analysis: Option<bool>,
+) -> Result<Config, String> {
+    save_gui_preferences_at(&config_path(), save_local_copy, sync_analysis)
+}
+
+pub fn save_gui_preferences_at(
+    path: &Path,
+    save_local_copy: bool,
+    sync_analysis: Option<bool>,
+) -> Result<Config, String> {
+    let mut file = read_file(path);
+    file.save_local_copy = Some(save_local_copy);
+    if let Some(flag) = sync_analysis {
+        file.sync_analysis = Some(flag);
+    }
+    write_file(path, &file)?;
+    Ok(resolve(path.to_path_buf(), read_file(path)))
+}
+
 pub fn parse_config(text: &str) -> FileConfig {
+    toml::from_str::<FileConfig>(text).unwrap_or_else(|_| parse_config_lines(text))
+}
+
+fn parse_config_lines(text: &str) -> FileConfig {
     let mut file = FileConfig::default();
     for line in text.lines() {
         let line = line.trim();
@@ -148,6 +188,8 @@ pub fn parse_config(text: &str) -> FileConfig {
             "email" => file.email = Some(value),
             "auto_sync" => file.auto_sync = Some(parse_bool(&value)),
             "aac_check" => file.aac_check = Some(parse_bool(&value)),
+            "save_local_copy" => file.save_local_copy = Some(parse_bool(&value)),
+            "sync_analysis" => file.sync_analysis = Some(parse_bool(&value)),
             _ => {}
         }
     }
@@ -191,16 +233,22 @@ pub fn format_config(file: &FileConfig) -> String {
     if let Some(flag) = file.aac_check {
         text.push_str(&format!("aac_check = {flag}\n"));
     }
+    if let Some(flag) = file.save_local_copy {
+        text.push_str(&format!("save_local_copy = {flag}\n"));
+    }
+    if let Some(flag) = file.sync_analysis {
+        text.push_str(&format!("sync_analysis = {flag}\n"));
+    }
     text
 }
 
-fn read_file(path: &PathBuf) -> FileConfig {
+fn read_file(path: &Path) -> FileConfig {
     fs::read_to_string(path)
         .map(|text| parse_config(&text))
         .unwrap_or_default()
 }
 
-fn write_file(path: &PathBuf, file: &FileConfig) -> Result<(), String> {
+fn write_file(path: &Path, file: &FileConfig) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|err| err.to_string())?;
     }
@@ -244,8 +292,15 @@ fn resolve(path: PathBuf, file: FileConfig) -> Config {
         email: file.email.filter(|value| !value.is_empty()),
         auto_sync: file.auto_sync,
         aac_check: file.aac_check.unwrap_or(false),
+        save_local_copy: file.save_local_copy.unwrap_or(true),
+        sync_analysis: file.sync_analysis,
         path,
     }
+}
+
+/// GUI sync checkbox default: omitted preference means checked.
+pub fn sync_analysis_enabled(config: &Config) -> bool {
+    config.sync_analysis.unwrap_or(true)
 }
 
 fn push_quoted(text: &mut String, key: &str, value: Option<&str>) {
@@ -312,7 +367,7 @@ pub fn describe(config: &Config) -> String {
         None => "unset",
     };
     format!(
-        "api_url: {}\nmcp_url: {}\napi_key_path: {}\napi_key: {}\noauth: {}\nemail: {}\nauto_sync: {}\naac_check: {}\n",
+        "api_url: {}\nmcp_url: {}\napi_key_path: {}\napi_key: {}\noauth: {}\nemail: {}\nauto_sync: {}\naac_check: {}\nsave_local_copy: {}\nsync_analysis: {}\n",
         config.api_url,
         config.mcp_url,
         config.path.display(),
@@ -320,7 +375,13 @@ pub fn describe(config: &Config) -> String {
         oauth,
         email,
         auto_sync,
-        config.aac_check
+        config.aac_check,
+        config.save_local_copy,
+        match config.sync_analysis {
+            Some(true) => "true",
+            Some(false) => "false",
+            None => "unset",
+        }
     )
 }
 
@@ -383,12 +444,16 @@ mod tests {
             email: Some("mixer@example.com".into()),
             auto_sync: Some(true),
             aac_check: Some(false),
+            save_local_copy: Some(true),
+            sync_analysis: Some(false),
         };
         let text = format_config(&original);
         assert!(text.contains("api_key = \"rb_local_placeholder\""));
         assert!(text.contains("oauth_access_token = \"rbo_access\""));
         assert!(text.contains("auto_sync = true"));
         assert!(text.contains("aac_check = false"));
+        assert!(text.contains("save_local_copy = true"));
+        assert!(text.contains("sync_analysis = false"));
         let parsed = parse_config(&text);
         assert_eq!(parsed, original);
         let legacy =
@@ -396,5 +461,51 @@ mod tests {
         assert_eq!(legacy.api_key.as_deref(), Some("rb_legacy"));
         assert!(legacy.oauth_access_token.is_none());
         assert!(legacy.aac_check.is_none());
+        assert!(legacy.save_local_copy.is_none());
+        assert!(legacy.sync_analysis.is_none());
+    }
+
+    #[test]
+    fn omitted_gui_preferences_keep_serde_defaults() {
+        let parsed = parse_config("api_url = \"https://api.refbench.app\"\n");
+        assert!(parsed.save_local_copy.is_none());
+        assert!(parsed.sync_analysis.is_none());
+        let resolved = super::resolve(
+            std::path::PathBuf::from("/tmp/refbench-config.toml"),
+            parsed,
+        );
+        assert!(resolved.save_local_copy);
+        assert!(super::sync_analysis_enabled(&resolved));
+    }
+
+    #[test]
+    fn save_gui_preferences_round_trip_preserves_credentials() {
+        let dir = std::env::temp_dir().join(format!(
+            "refbench-gui-prefs-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(
+            &path,
+            "api_key = \"rb_local_placeholder\"\noauth_access_token = \"rbo_access\"\n",
+        )
+        .unwrap();
+        let saved = super::save_gui_preferences_at(&path, false, Some(false)).unwrap();
+        assert!(!saved.save_local_copy);
+        assert_eq!(saved.sync_analysis, Some(false));
+        assert_eq!(saved.api_key.as_deref(), Some("rb_local_placeholder"));
+        assert_eq!(saved.oauth_access_token.as_deref(), Some("rbo_access"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("save_local_copy = false"));
+        assert!(text.contains("sync_analysis = false"));
+        let signed_out = super::save_gui_preferences_at(&path, true, None).unwrap();
+        assert!(signed_out.save_local_copy);
+        assert_eq!(signed_out.sync_analysis, Some(false));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

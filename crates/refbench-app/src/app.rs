@@ -10,7 +10,8 @@ use eframe::egui::{self, Color32, RichText, Sense};
 use refbench_app::drop::SessionFiles;
 use refbench_app::job_state::{
     apply_progress, can_start_analyze, finish_analyze_err, finish_analyze_ok, finish_login_err,
-    finish_login_ok, sign_out, start_analyze, start_login, warn_summary, AnalyzeState, LoginState,
+    finish_login_ok, has_analyze_destination, sign_out, start_analyze, start_login, warn_summary,
+    AnalyzeState, LoginState, NO_OUTPUT_DESTINATION_HINT,
 };
 use refbench_app::theme;
 use refbench_core::config::{self, Config};
@@ -29,8 +30,8 @@ const LOGIN_PERSIST_NOTE_TAIL: &str =
     "Login status will persist until you open the app again and explicitly log out.";
 const SIGNED_OUT_REFERENCE_HINT: &str =
     "Sign in to browse reference bundles and tracks, or let your agent pick later.";
-const PROJECT_LABEL_WIDTH: f32 = 118.0;
 const PROJECT_FIELD_WIDTH: f32 = 280.0;
+const PROJECT_LABELS: [&str; 2] = ["Project Title", "Revision Label"];
 
 enum WorkerMsg {
     Progress(JobProgress),
@@ -55,6 +56,7 @@ pub struct RefBenchApp {
     config: Config,
     files: SessionFiles,
     sync_enabled: bool,
+    save_local_copy: bool,
     analyze: AnalyzeState,
     login: LoginState,
     error: Option<String>,
@@ -89,7 +91,8 @@ impl RefBenchApp {
             } else {
                 LoginState::SignedOut
             },
-            sync_enabled: signed_in,
+            sync_enabled: signed_in && config::sync_analysis_enabled(&config),
+            save_local_copy: config.save_local_copy,
             config,
             files: SessionFiles::new(),
             analyze: AnalyzeState::Idle,
@@ -299,7 +302,8 @@ impl RefBenchApp {
                         Ok(config) => {
                             self.config = config;
                             self.login = finish_login_ok(self.config.email.clone());
-                            self.sync_enabled = true;
+                            self.sync_enabled = config::sync_analysis_enabled(&self.config);
+                            self.save_local_copy = self.config.save_local_copy;
                             self.error = None;
                             self.load_collections(ctx);
                         }
@@ -375,7 +379,9 @@ impl RefBenchApp {
         let Some(mix) = self.files.main_mix.clone() else {
             return;
         };
-        if !can_start_analyze(true, &self.analyze) {
+        if !can_start_analyze(true, &self.analyze)
+            || !has_analyze_destination(self.save_local_copy, self.signed_in(), self.sync_enabled)
+        {
             return;
         }
         let request = AnalyzeJobRequest {
@@ -386,6 +392,7 @@ impl RefBenchApp {
             sync: self.signed_in() && self.sync_enabled,
             allow_warn_mismatch: false,
             reference_target: self.reference_target(),
+            save_local: self.save_local_copy,
         };
         self.pending = None;
         self.analyze = start_analyze();
@@ -430,6 +437,18 @@ impl RefBenchApp {
         self.pending = None;
         self.analyze = AnalyzeState::Idle;
         self.error = None;
+    }
+
+    fn persist_gui_preferences(&mut self) {
+        let sync_analysis = if self.signed_in() {
+            Some(self.sync_enabled)
+        } else {
+            None
+        };
+        match config::save_gui_preferences(self.save_local_copy, sync_analysis) {
+            Ok(config) => self.config = config,
+            Err(err) => self.error = Some(err),
+        }
     }
 }
 
@@ -490,6 +509,10 @@ impl eframe::App for RefBenchApp {
                 theme::AMBER,
             );
         }
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.persist_gui_preferences();
     }
 }
 
@@ -865,15 +888,13 @@ impl RefBenchApp {
     }
 
     fn project_fields(&mut self, ui: &mut egui::Ui) {
+        let label_width = project_label_width(ui);
         egui::Grid::new("project-fields")
             .num_columns(2)
-            .spacing([10.0, 8.0])
-            .min_col_width(PROJECT_LABEL_WIDTH)
+            .spacing([8.0, 8.0])
+            .min_col_width(label_width)
             .show(ui, |ui| {
-                ui.add_sized(
-                    [PROJECT_LABEL_WIDTH, 20.0],
-                    egui::Label::new(RichText::new("Project Title").size(DETAIL_FONT_SIZE)),
-                );
+                left_justified_label(ui, PROJECT_LABELS[0], label_width);
                 let response = ui.add(
                     egui::TextEdit::singleline(&mut self.files.project_title)
                         .hint_text("Night Bus")
@@ -883,10 +904,7 @@ impl RefBenchApp {
                     self.files.title_is_auto = false;
                 }
                 ui.end_row();
-                ui.add_sized(
-                    [PROJECT_LABEL_WIDTH, 20.0],
-                    egui::Label::new(RichText::new("Revision Label").size(DETAIL_FONT_SIZE)),
-                );
+                left_justified_label(ui, PROJECT_LABELS[1], label_width);
                 ui.add(
                     egui::TextEdit::singleline(&mut self.files.revision_label)
                         .hint_text("v1, Mix 2")
@@ -894,24 +912,42 @@ impl RefBenchApp {
                 );
                 ui.end_row();
             });
-        ui.add_enabled_ui(self.signed_in(), |ui| {
-            ui.checkbox(
-                &mut self.sync_enabled,
-                RichText::new("Sync analysis to RefBench account").size(DETAIL_FONT_SIZE),
-            );
-        });
+        let save_local = ui.checkbox(
+            &mut self.save_local_copy,
+            RichText::new("Save local copy of analytics next to audio files")
+                .size(DETAIL_FONT_SIZE),
+        );
+        if save_local.changed() {
+            self.persist_gui_preferences();
+        }
+        let sync = ui
+            .add_enabled_ui(self.signed_in(), |ui| {
+                ui.checkbox(
+                    &mut self.sync_enabled,
+                    RichText::new("Sync analysis to RefBench account").size(DETAIL_FONT_SIZE),
+                )
+            })
+            .inner;
+        if sync.changed() {
+            self.persist_gui_preferences();
+        }
         if !self.signed_in() {
             ui.label(
-                RichText::new("Sign in to sync. Local reports are still written next to the mix.")
-                    .color(theme::MUTED)
-                    .size(DETAIL_FONT_SIZE),
+                RichText::new(
+                    "Sign in to sync. Local reports can still be written next to the mix.",
+                )
+                .color(theme::MUTED)
+                .size(DETAIL_FONT_SIZE),
             );
         }
     }
 
     fn analyze_row(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let has_destination =
+            has_analyze_destination(self.save_local_copy, self.signed_in(), self.sync_enabled);
         let enabled = can_start_analyze(self.files.main_mix.is_some(), &self.analyze)
-            && !matches!(self.login, LoginState::Waiting);
+            && !matches!(self.login, LoginState::Waiting)
+            && has_destination;
         let label = if self.signed_in() && self.sync_enabled {
             "Analyze & Sync"
         } else {
@@ -922,6 +958,13 @@ impl RefBenchApp {
                 .fill(theme::AMBER);
         if ui.add_enabled(enabled, button).clicked() {
             self.start_analyze(ctx);
+        }
+        if !has_destination {
+            ui.label(
+                RichText::new(NO_OUTPUT_DESTINATION_HINT)
+                    .color(theme::MUTED)
+                    .size(DETAIL_FONT_SIZE),
+            );
         }
     }
 
@@ -1023,40 +1066,72 @@ impl RefBenchApp {
                         }
                         if let Some(sync) = &summary.sync_summary {
                             ui.label(RichText::new(sync).color(theme::OK));
-                        } else {
+                        } else if !summary.json_path.is_empty() {
                             ui.label(
                                 RichText::new("Saved locally. Analysis was not uploaded.")
                                     .color(theme::MUTED),
                             );
+                        } else {
+                            ui.label(
+                                RichText::new("Analysis finished. Local copy was not saved.")
+                                    .color(theme::MUTED),
+                            );
                         }
-                        ui.horizontal(|ui| {
-                            if ui.button("Open .txt report").clicked() {
-                                if let Err(err) =
-                                    open::open_path(std::path::Path::new(&summary.text_path))
-                                {
-                                    self.error = Some(err);
+                        if !summary.json_path.is_empty() {
+                            ui.horizontal(|ui| {
+                                if ui.button("Open .txt report").clicked() {
+                                    if let Err(err) =
+                                        open::open_path(std::path::Path::new(&summary.text_path))
+                                    {
+                                        self.error = Some(err);
+                                    }
                                 }
-                            }
-                            if ui.button("Open .json report").clicked() {
-                                if let Err(err) =
-                                    open::open_path(std::path::Path::new(&summary.json_path))
-                                {
-                                    self.error = Some(err);
+                                if ui.button("Open .json report").clicked() {
+                                    if let Err(err) =
+                                        open::open_path(std::path::Path::new(&summary.json_path))
+                                    {
+                                        self.error = Some(err);
+                                    }
                                 }
-                            }
-                            if ui.button("Reveal folder").clicked() {
-                                if let Err(err) =
-                                    open::reveal_path(std::path::Path::new(&summary.text_path))
-                                {
-                                    self.error = Some(err);
+                                if ui.button("Reveal folder").clicked() {
+                                    if let Err(err) =
+                                        open::reveal_path(std::path::Path::new(&summary.text_path))
+                                    {
+                                        self.error = Some(err);
+                                    }
                                 }
-                            }
-                        });
+                            });
+                        }
                     });
             }
         }
         let _ = Sense::hover();
     }
+}
+
+fn project_label_width(ui: &egui::Ui) -> f32 {
+    let font = egui::FontId::proportional(DETAIL_FONT_SIZE);
+    ui.ctx().fonts(|fonts| {
+        PROJECT_LABELS
+            .iter()
+            .map(|label| {
+                fonts
+                    .layout_no_wrap((*label).to_string(), font.clone(), theme::TEXT)
+                    .size()
+                    .x
+            })
+            .fold(0.0_f32, f32::max)
+    })
+}
+
+fn left_justified_label(ui: &mut egui::Ui, text: &str, width: f32) {
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, 20.0),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.label(RichText::new(text).size(DETAIL_FONT_SIZE));
+        },
+    );
 }
 
 fn metric(ui: &mut egui::Ui, label: &str, value: Option<f64>, unit: &str) {

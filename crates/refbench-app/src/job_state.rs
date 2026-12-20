@@ -5,10 +5,7 @@ use refbench_core::{AnalyzeJobResult, JobProgress};
 #[derive(Clone, Debug, PartialEq)]
 pub enum AnalyzeState {
     Idle,
-    Running {
-        status: String,
-        fraction: f32,
-    },
+    Running { status: String, fraction: f32 },
     Succeeded(AnalyzeSummary),
     Failed(String),
     WarnMismatch(StemWarnSummary),
@@ -40,12 +37,28 @@ pub struct AnalyzeSummary {
 
 impl From<AnalyzeJobResult> for AnalyzeSummary {
     fn from(result: AnalyzeJobResult) -> Self {
+        let json_path = result
+            .written
+            .as_ref()
+            .map(|written| written.json_path.display().to_string())
+            .unwrap_or_default();
+        let text_path = result
+            .written
+            .as_ref()
+            .map(|written| written.text_path.display().to_string())
+            .unwrap_or_default();
         let folder = result
             .written
-            .text_path
-            .parent()
+            .as_ref()
+            .and_then(|written| written.text_path.parent())
             .map(|path| path.display().to_string())
-            .unwrap_or_default();
+            .unwrap_or_else(|| {
+                result
+                    .mix
+                    .parent()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_default()
+            });
         Self {
             integrated_lufs: result.integrated_lufs,
             true_peak_dbtp: result.true_peak_dbtp,
@@ -53,8 +66,8 @@ impl From<AnalyzeJobResult> for AnalyzeSummary {
             stem_count: result.stem_count,
             sync_summary: result.sync_summary,
             local_only: result.local_only,
-            json_path: result.written.json_path.display().to_string(),
-            text_path: result.written.text_path.display().to_string(),
+            json_path,
+            text_path,
             folder,
             stem_integrity_status: result
                 .stem_integrity
@@ -123,6 +136,14 @@ pub fn can_start_analyze(has_mix: bool, state: &AnalyzeState) -> bool {
         )
 }
 
+/// At least one output destination must be enabled before Analyze can run.
+pub fn has_analyze_destination(save_local: bool, signed_in: bool, sync_enabled: bool) -> bool {
+    save_local || (signed_in && sync_enabled)
+}
+
+pub const NO_OUTPUT_DESTINATION_HINT: &str =
+    "Enable a local copy or sync to your RefBench account before analyzing.";
+
 pub fn start_analyze() -> AnalyzeState {
     AnalyzeState::Running {
         status: JobProgress::AnalyzingMix.status_line(),
@@ -176,10 +197,10 @@ mod tests {
         AnalyzeJobResult {
             mix: PathBuf::from("/tmp/mix.wav"),
             document: json!({}),
-            written: WrittenPaths {
+            written: Some(WrittenPaths {
                 json_path: PathBuf::from("/tmp/mix.refbench.json"),
                 text_path: PathBuf::from("/tmp/mix.refbench.txt"),
-            },
+            }),
             stem_count: 2,
             integrated_lufs: Some(-14.0),
             true_peak_dbtp: Some(-1.0),
@@ -270,5 +291,15 @@ mod tests {
             true,
             &AnalyzeState::WarnMismatch(summary)
         ));
+    }
+
+    #[test]
+    fn analyze_requires_a_local_copy_or_signed_in_sync() {
+        assert!(has_analyze_destination(true, false, false));
+        assert!(has_analyze_destination(false, true, true));
+        assert!(!has_analyze_destination(false, true, false));
+        assert!(!has_analyze_destination(false, false, true));
+        assert!(!has_analyze_destination(false, false, false));
+        assert!(NO_OUTPUT_DESTINATION_HINT.contains("local copy"));
     }
 }

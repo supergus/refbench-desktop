@@ -11,6 +11,8 @@ chrono = { version = "=0.4.38", default-features = false, features = ["clock", "
 refbench-dsp = { path = "../refbench-dsp" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.128"
+# Already locked transitively; used so omitted GUI preference keys keep serde defaults.
+toml = "=0.8.23"
 ureq = { version = "=2.9.7", features = ["json"] }
 sha2 = "=0.10.8"
 base64 = "=0.22.1"

@@ -13,4 +13,6 @@ pub use drop::{
     scan_folder, SessionFiles,
 };
 pub use icon::{decode_app_icon, DecodedIcon};
-pub use job_state::{AnalyzeState, LoginState};
+pub use job_state::{
+    has_analyze_destination, AnalyzeState, LoginState, NO_OUTPUT_DESTINATION_HINT,
+};
