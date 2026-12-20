@@ -194,6 +194,12 @@ pub struct Loudness {
     /// Peak-to-RMS crest in five analysis bands.
     #[serde(default)]
     pub band_crest_db: Option<BandCrestDb>,
+    /// True peak of a local AAC-256 encode/decode round trip. Null unless opted in.
+    #[serde(default)]
+    pub aac_true_peak_dbtp: JsonF64,
+    /// `aac_true_peak_dbtp - true_peak_dbtp`. Null unless the AAC check ran.
+    #[serde(default)]
+    pub aac_overshoot_db: JsonF64,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
@@ -324,6 +330,9 @@ pub struct Stereo {
     /// Per 1/3-octave `10*log10(E_M / (E_L + E_R))`. 0 dB is in-phase mono.
     #[serde(default)]
     pub mono_fold_loss_db: Option<Vec<JsonF64>>,
+    /// Pearson L/R correlation in the six octave groups, clamped to `[-1, 1]`.
+    #[serde(default)]
+    pub phase_correlation_6band: Option<OctaveSummaryDb>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -436,6 +445,9 @@ pub fn track_vector_schema(fragments: &BTreeMap<String, Value>) -> Value {
         "air_burstiness_12_20k_db",
         "low_end_recovery_40_200_db",
         "mono_fold_loss_db",
+        "phase_correlation_6band",
+        "aac_true_peak_dbtp",
+        "aac_overshoot_db",
         "selection",
         "active_floor_lufs",
         "brightness_hz",

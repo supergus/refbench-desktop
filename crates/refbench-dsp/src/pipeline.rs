@@ -9,7 +9,7 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
-use crate::analyze::{self, Detail};
+use crate::analyze::{self, AnalyzeOptions, Detail};
 use crate::context::AnalysisContext;
 use crate::error::DspError;
 use crate::vector;
@@ -109,8 +109,30 @@ impl AnalysisPipeline {
         gain_override_db: Option<f64>,
         kept_frame_mask: Option<&[bool]>,
     ) -> Result<Value, DspError> {
-        let (document, context) =
-            analyze::prepare_file(path, detail, gain_override_db, kept_frame_mask)?;
+        self.analyze_file_with_options(
+            path,
+            detail,
+            gain_override_db,
+            kept_frame_mask,
+            AnalyzeOptions::default(),
+        )
+    }
+
+    pub fn analyze_file_with_options(
+        &self,
+        path: &Path,
+        detail: Detail,
+        gain_override_db: Option<f64>,
+        kept_frame_mask: Option<&[bool]>,
+        options: AnalyzeOptions,
+    ) -> Result<Value, DspError> {
+        let (document, context) = analyze::prepare_file(
+            path,
+            detail,
+            gain_override_db,
+            kept_frame_mask,
+            options,
+        )?;
         self.finish(document, &context)
     }
 
@@ -141,6 +163,27 @@ impl AnalysisPipeline {
         gain_override_db: Option<f64>,
         kept_frame_mask: Option<&[bool]>,
     ) -> Result<Value, DspError> {
+        self.analyze_interleaved_with_options(
+            samples,
+            channels,
+            sample_rate,
+            detail,
+            gain_override_db,
+            kept_frame_mask,
+            AnalyzeOptions::default(),
+        )
+    }
+
+    pub fn analyze_interleaved_with_options(
+        &self,
+        samples: &[f64],
+        channels: usize,
+        sample_rate: u32,
+        detail: Detail,
+        gain_override_db: Option<f64>,
+        kept_frame_mask: Option<&[bool]>,
+        options: AnalyzeOptions,
+    ) -> Result<Value, DspError> {
         let (document, context) = analyze::prepare_interleaved(
             samples,
             channels,
@@ -148,6 +191,7 @@ impl AnalysisPipeline {
             detail,
             gain_override_db,
             kept_frame_mask,
+            options,
         )?;
         self.finish(document, &context)
     }
@@ -172,6 +216,27 @@ impl AnalysisPipeline {
         gain_override_db: Option<f64>,
         kept_frame_mask: Option<&[bool]>,
     ) -> Result<Value, DspError> {
+        self.analyze_stereo_with_options(
+            left,
+            right,
+            sample_rate,
+            detail,
+            gain_override_db,
+            kept_frame_mask,
+            AnalyzeOptions::default(),
+        )
+    }
+
+    pub fn analyze_stereo_with_options(
+        &self,
+        left: &[f64],
+        right: &[f64],
+        sample_rate: u32,
+        detail: Detail,
+        gain_override_db: Option<f64>,
+        kept_frame_mask: Option<&[bool]>,
+        options: AnalyzeOptions,
+    ) -> Result<Value, DspError> {
         let (document, context) = analyze::prepare_stereo(
             left,
             right,
@@ -179,6 +244,7 @@ impl AnalysisPipeline {
             detail,
             gain_override_db,
             kept_frame_mask,
+            options,
         )?;
         self.finish(document, &context)
     }

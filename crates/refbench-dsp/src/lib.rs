@@ -7,6 +7,7 @@
 
 #![forbid(unsafe_code)]
 
+mod aac;
 mod analyze;
 mod audio;
 mod bands;
@@ -20,13 +21,15 @@ mod stereo;
 mod stem_integrity;
 mod stft;
 mod tier2;
+mod tier3;
 mod util;
 mod vector;
 
 pub use analyze::{
-    analyze_file, analyze_file_with_mask, analyze_interleaved, analyze_interleaved_with_mask,
-    analyze_stereo, analyze_stereo_with_mask, kept_frame_mask_file, kept_frame_mask_interleaved,
-    kept_frame_mask_stereo, Detail,
+    analyze_file, analyze_file_with_mask, analyze_file_with_options, analyze_interleaved,
+    analyze_interleaved_with_mask, analyze_interleaved_with_options, analyze_stereo,
+    analyze_stereo_with_mask, analyze_stereo_with_options, kept_frame_mask_file,
+    kept_frame_mask_interleaved, kept_frame_mask_stereo, AnalyzeOptions, Detail,
 };
 pub use audio::decode_file;
 pub use context::{AnalysisContext, CachedStft};

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use refbench_dsp::{analyze_file, Detail};
+use refbench_dsp::{analyze_file_with_options, AnalyzeOptions, Detail};
 
 mod api;
 mod config;
@@ -62,6 +62,9 @@ enum Command {
         /// Optional local stem files. Only numeric vectors are uploaded.
         #[arg(long, num_args = 1..)]
         stems: Vec<PathBuf>,
+        /// Opt-in local AAC-256 encode/decode true-peak check. Audio stays on this machine.
+        #[arg(long)]
+        aac_check: bool,
     },
     /// JSON-RPC MCP server on stdin/stdout.
     Mcp,
@@ -95,6 +98,7 @@ struct AnalyzeOpts<'a> {
     project: Option<&'a str>,
     label: Option<&'a str>,
     stems: &'a [PathBuf],
+    aac_check: bool,
 }
 
 fn main() -> ExitCode {
@@ -294,6 +298,7 @@ fn run(cli: Cli) -> Result<u8, String> {
             project,
             label,
             stems,
+            aac_check,
         } => analyze_paths(AnalyzeOpts {
             files: &files,
             detail: &detail,
@@ -307,6 +312,7 @@ fn run(cli: Cli) -> Result<u8, String> {
             project: project.as_deref(),
             label: label.as_deref(),
             stems: &stems,
+            aac_check,
         }),
         Command::Mcp => {
             mcp::serve()?;
@@ -427,6 +433,7 @@ fn run_drag(args: &[String]) -> Result<u8, String> {
     let mut project = None;
     let mut label = None;
     let mut stems = Vec::new();
+    let mut aac_check = false;
     let mut index = 0;
     while index < args.len() {
         let arg = &args[index];
@@ -465,6 +472,8 @@ fn run_drag(args: &[String]) -> Result<u8, String> {
         } else if arg == "--label" {
             index += 1;
             label = Some(args.get(index).cloned().ok_or("missing --label value")?);
+        } else if arg == "--aac-check" {
+            aac_check = true;
         } else if arg == "--stems" {
             index += 1;
             while index < args.len() && !args[index].starts_with("--") {
@@ -490,6 +499,7 @@ fn run_drag(args: &[String]) -> Result<u8, String> {
         project: project.as_deref(),
         label: label.as_deref(),
         stems: &stems,
+        aac_check,
     })
 }
 
@@ -533,8 +543,16 @@ fn analyze_one(file: &Path, detail: Detail, opts: &AnalyzeOpts<'_>) -> Result<()
         println!("Analyzing {}...", file.display());
         io::stdout().flush().ok();
     }
-    let vector =
-        analyze_file(file, detail, opts.gain_override_db).map_err(|err| err.to_string())?;
+    let config = config::load();
+    let aac_check = opts.aac_check || config.aac_check;
+    let vector = analyze_file_with_options(
+        file,
+        detail,
+        opts.gain_override_db,
+        None,
+        AnalyzeOptions { aac_check },
+    )
+    .map_err(|err| err.to_string())?;
     let stem_integrity = if opts.stems.is_empty() {
         None
     } else {
@@ -553,7 +571,6 @@ fn analyze_one(file: &Path, detail: Detail, opts: &AnalyzeOpts<'_>) -> Result<()
     } else {
         print!("{}", report::terminal_summary(file, &document, &written));
     }
-    let config = config::load();
     let signed_in = config::signed_in(&config);
     let do_sync = if opts.drag {
         sync::should_sync_drop(opts.sync, opts.no_sync, signed_in, config.auto_sync)
@@ -671,6 +688,7 @@ mod tests {
                 project: None,
                 label: None,
                 stems: &[],
+                aac_check: false,
             },
         )
         .unwrap_err();

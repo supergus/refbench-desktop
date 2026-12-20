@@ -2,7 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
-use refbench_dsp::{analyze_file, analyze_file_with_mask, analyze_stem_integrity, decode_buffer, kept_frame_mask_file, Detail};
+use refbench_dsp::{
+    analyze_file_with_mask, analyze_file_with_options, analyze_stem_integrity, decode_buffer,
+    kept_frame_mask_file, AnalyzeOptions, Detail,
+};
 use serde_json::Value;
 
 use crate::config;
@@ -145,8 +148,15 @@ pub fn run_analyze_job(
         return Err("choose a Main Mix before analyzing".into());
     }
     on_progress(JobProgress::AnalyzingMix);
-    let mut document =
-        analyze_file(&request.mix, Detail::Compact, None).map_err(|err| err.to_string())?;
+    let aac_check = config::load().aac_check;
+    let mut document = analyze_file_with_options(
+        &request.mix,
+        Detail::Compact,
+        None,
+        None,
+        AnalyzeOptions { aac_check },
+    )
+    .map_err(|err| err.to_string())?;
 
     let mut stem_integrity = None;
     if !request.stems.is_empty() {

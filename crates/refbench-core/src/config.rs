@@ -16,6 +16,7 @@ pub struct FileConfig {
     pub oauth_redirect_uri: Option<String>,
     pub email: Option<String>,
     pub auto_sync: Option<bool>,
+    pub aac_check: Option<bool>,
 }
 
 #[derive(Clone, Debug)]
@@ -31,6 +32,8 @@ pub struct Config {
     pub email: Option<String>,
     /// Raw `auto_sync` from the config file. `None` means the key was omitted.
     pub auto_sync: Option<bool>,
+    /// Opt-in local AAC-256 true-peak check. Default off when omitted.
+    pub aac_check: bool,
     pub path: PathBuf,
 }
 
@@ -144,6 +147,7 @@ pub fn parse_config(text: &str) -> FileConfig {
             "oauth_redirect_uri" => file.oauth_redirect_uri = Some(value),
             "email" => file.email = Some(value),
             "auto_sync" => file.auto_sync = Some(parse_bool(&value)),
+            "aac_check" => file.aac_check = Some(parse_bool(&value)),
             _ => {}
         }
     }
@@ -183,6 +187,9 @@ pub fn format_config(file: &FileConfig) -> String {
     push_quoted(&mut text, "email", file.email.as_deref());
     if let Some(flag) = file.auto_sync {
         text.push_str(&format!("auto_sync = {flag}\n"));
+    }
+    if let Some(flag) = file.aac_check {
+        text.push_str(&format!("aac_check = {flag}\n"));
     }
     text
 }
@@ -236,6 +243,7 @@ fn resolve(path: PathBuf, file: FileConfig) -> Config {
         oauth_redirect_uri: file.oauth_redirect_uri.filter(|value| !value.is_empty()),
         email: file.email.filter(|value| !value.is_empty()),
         auto_sync: file.auto_sync,
+        aac_check: file.aac_check.unwrap_or(false),
         path,
     }
 }
@@ -304,14 +312,15 @@ pub fn describe(config: &Config) -> String {
         None => "unset",
     };
     format!(
-        "api_url: {}\nmcp_url: {}\napi_key_path: {}\napi_key: {}\noauth: {}\nemail: {}\nauto_sync: {}\n",
+        "api_url: {}\nmcp_url: {}\napi_key_path: {}\napi_key: {}\noauth: {}\nemail: {}\nauto_sync: {}\naac_check: {}\n",
         config.api_url,
         config.mcp_url,
         config.path.display(),
         key,
         oauth,
         email,
-        auto_sync
+        auto_sync,
+        config.aac_check
     )
 }
 
@@ -373,16 +382,19 @@ mod tests {
             oauth_redirect_uri: Some("http://127.0.0.1:9876/callback".into()),
             email: Some("mixer@example.com".into()),
             auto_sync: Some(true),
+            aac_check: Some(false),
         };
         let text = format_config(&original);
         assert!(text.contains("api_key = \"rb_local_placeholder\""));
         assert!(text.contains("oauth_access_token = \"rbo_access\""));
         assert!(text.contains("auto_sync = true"));
+        assert!(text.contains("aac_check = false"));
         let parsed = parse_config(&text);
         assert_eq!(parsed, original);
         let legacy =
             parse_config("api_url = \"https://api.refbench.app\"\napi_key = \"rb_legacy\"\n");
         assert_eq!(legacy.api_key.as_deref(), Some("rb_legacy"));
         assert!(legacy.oauth_access_token.is_none());
+        assert!(legacy.aac_check.is_none());
     }
 }
