@@ -61,12 +61,17 @@ jobs:
           cp -R dist/macos/RefBench.app "$staging/RefBench.app"
           ln -s /Applications "$staging/Applications"
           hdiutil create -volname "RefBench" -srcfolder "$staging" -ov -format UDZO dist/RefBench.dmg
+          # Auto-update payload: zip of the signed RefBench.app bundle (top-level RefBench.app,
+          # extracted by the desktop updater with `ditto -x -k`).
+          (cd dist/macos && ditto -c -k --sequesterRsrc --keepParent RefBench.app ../RefBench-macos.app.zip)
+          test -d dist/macos/RefBench.app
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: refbench-macos
           path: |
             dist/RefBench.dmg
+            dist/RefBench-macos.app.zip
             dist/refbench-cli-macos
           if-no-files-found: error
 
@@ -119,9 +124,10 @@ jobs:
         run: |
           test -f dist/RefBench.exe
           test -f dist/RefBench.dmg
+          test -f dist/RefBench-macos.app.zip
           test -f dist/refbench-cli-windows.exe
           test -f dist/refbench-cli-macos
-          (cd dist && sha256sum RefBench.exe RefBench.dmg refbench-cli-windows.exe refbench-cli-macos > SHA256SUMS.txt)
+          (cd dist && sha256sum RefBench.exe RefBench.dmg RefBench-macos.app.zip refbench-cli-windows.exe refbench-cli-macos > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
 
       - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
@@ -129,6 +135,7 @@ jobs:
           subject-path: |
             dist/RefBench.exe
             dist/RefBench.dmg
+            dist/RefBench-macos.app.zip
             dist/refbench-cli-windows.exe
             dist/refbench-cli-macos
             dist/SHA256SUMS.txt
@@ -140,6 +147,7 @@ jobs:
           files: |
             dist/RefBench.exe
             dist/RefBench.dmg
+            dist/RefBench-macos.app.zip
             dist/refbench-cli-windows.exe
             dist/refbench-cli-macos
             dist/SHA256SUMS.txt

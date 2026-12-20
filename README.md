@@ -62,7 +62,7 @@ Start at `crates/refbench-core/src/sync.rs`:
 
 ### 3. Outbound HTTP
 
-Every catalog and sync request goes through `api::request` in `crates/refbench-core/src/api.rs`. Defaults live in `crates/refbench-core/src/config.rs`:
+Catalog and sync requests go through `api::request` in `crates/refbench-core/src/api.rs`. The GUI also performs an unauthenticated launch-time `GET {api_url}/v1/desktop/version` in `crates/refbench-app/src/update.rs` and, when a mandatory upgrade is required, downloads the matching release asset over HTTPS. Defaults live in `crates/refbench-core/src/config.rs`:
 
 - `DEFAULT_API_URL` = `https://api.refbench.app`
 - `DEFAULT_MCP_URL` = `https://mcp.refbench.app`

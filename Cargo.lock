@@ -2638,7 +2638,7 @@ dependencies = [
 
 [[package]]
 name = "refbench-app"
-version = "1.0.0"
+version = "1.0.2"
 dependencies = [
  "ab_glyph",
  "ab_glyph_rasterizer",
@@ -2654,9 +2654,11 @@ dependencies = [
  "refbench-dsp",
  "rfd",
  "serde_json",
+ "sha2",
  "toml_parser",
  "ttf-parser",
  "unicode-segmentation",
+ "ureq",
  "uuid",
  "wayland-protocols",
  "winresource",

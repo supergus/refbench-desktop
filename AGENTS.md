@@ -37,6 +37,7 @@ Read these entry points first:
 | Shared core | `crates/refbench-core/src/lib.rs` | config, OAuth, reports, DSP job, vector-only sync |
 | CLI | `crates/refbench-cli/src/main.rs` | `analyze --sync`, `login`, `mcp` |
 | Native GUI | `crates/refbench-app/src/main.rs` | `eframe` + glow window; no WebView, no JavaScript |
+| Desktop update check | `crates/refbench-app/src/update.rs` | launch-time `GET {api_url}/v1/desktop/version`; verified self-update |
 | GUI drop logic | `crates/refbench-app/src/drop.rs` | folder scan, mix heuristic, stem promotion |
 | Sync payload | `crates/refbench-core/src/sync.rs` | `build_sync_payload`, `upload`, `basename_only`, `payload_has_audio_bytes` |
 | HTTP | `crates/refbench-core/src/api.rs` | `request`, `send`, `bearer_token` |
@@ -68,6 +69,7 @@ Confirm the binary only talks to the configured API and MCP hosts, with no hidde
 
 1. Search `crates/` for `ureq::`, `reqwest`, `hyper`, and raw sockets used as clients.
 2. Catalog, compare, similar, corridor, ingest, whoami, and sync traffic goes through `api::request` / `send` in `crates/refbench-core/src/api.rs`. The URL is `{config.api_url}{path}`. The default `api_url` is `https://api.refbench.app` (`DEFAULT_API_URL` in `config.rs`).
+   The GUI launch check is a separate unauthenticated `GET {api_url}/v1/desktop/version` in `crates/refbench-app/src/update.rs`. It sends no audio, credentials, or measurement payload. A mandatory upgrade may then download the platform release asset and `SHA256SUMS.txt` over HTTPS, still with no audio upload.
 3. OAuth traffic is in `crates/refbench-core/src/oauth.rs`:
    - `POST {mcp_url}/oauth/register`
    - browser navigation to `{mcp_url}/oauth/authorize?...&code_challenge_method=S256`
@@ -139,7 +141,7 @@ From `crates/refbench-core/src/oauth.rs`:
 
 Confirm the desktop window is 100% Rust with zero WebView/JS and uses the same local-only DSP + vector-only sync path as the CLI.
 
-1. Read `crates/refbench-app/src/main.rs` and `src/app.rs`. The window is `eframe` with the glow OpenGL renderer. There is no WebView, no JavaScript runtime, and no second HTTP stack.
+1. Read `crates/refbench-app/src/main.rs`, `src/app.rs`, and `src/update.rs`. The window is `eframe` with the glow OpenGL renderer. There is no WebView and no JavaScript runtime. HTTP from the GUI is the shared `refbench-core` client plus the launch-time version check and verified update download in `update.rs`.
 2. Confirm analysis calls `refbench_core::run_analyze_job`, which measures with `refbench-dsp` and writes local `.txt` / `.json` reports unless the GUI local-copy checkbox is off.
 3. Confirm sync, when enabled, calls `refbench_core::sync::upload_measured` and still posts only compact TrackVector JSON.
 4. Confirm OAuth uses `oauth::login_with` (PKCE loopback). Login runs on a background thread and can be cancelled.
