@@ -132,6 +132,7 @@ fn initialize(params: &Value) -> Value {
 }
 
 const INTERPRETER_INSTRUCTIONS: &str = include_str!("interpreter_instructions.md");
+const COMPARE_BOUNCE_GUARDRAIL: &str = "Commercial references are finished masters; use mode=\"mix\" for unmastered mixes/pre-masters (or if integrated_lufs < -11.5, true_peak_dbtp < -0.8, or filename says mix/pre-master) and treat headroom_summary as remaining mastering margin, not errors. Read clusters[] first (3–5 Mid/Side moves) instead of raw 1/3-octaves; treat p25–p75 as the core pocket and don't chase p50. Ignore benign one-sided info flags (tight mono <120 Hz phase, clean sub HPF roll-off, cleaner true peak) and separate Measurements from Interpretation.";
 
 fn prompts_get(params: &Value) -> Result<Value, (i32, String)> {
     let name = params["name"].as_str().unwrap_or("");
@@ -471,7 +472,10 @@ fn tool_defs() -> Vec<Value> {
         ),
         tool(
             "compare_bounce",
-            "Measure a local bounce and optional stems, then compare statistics to a catalog target. stem_paths and gain_override_db stay on this machine until only vectors are posted.",
+            concat!(
+                "Measure a local bounce and optional stems, then compare statistics to a catalog target. stem_paths and gain_override_db stay on this machine until only vectors are posted. ",
+                "Commercial references are finished masters; use mode=\"mix\" for unmastered mixes/pre-masters (or if integrated_lufs < -11.5, true_peak_dbtp < -0.8, or filename says mix/pre-master) and treat headroom_summary as remaining mastering margin, not errors. Read clusters[] first (3–5 Mid/Side moves) instead of raw 1/3-octaves; treat p25–p75 as the core pocket and don't chase p50. Ignore benign one-sided info flags (tight mono <120 Hz phase, clean sub HPF roll-off, cleaner true peak) and separate Measurements from Interpretation."
+            ),
             json!({
                 "type": "object",
                 "properties": {
@@ -613,6 +617,28 @@ mod tests {
         assert!(instructions.contains("Bus Stem Analysis & Sum-Check Diagnostics"));
         assert!(instructions.contains("DAW Screenshots & Timing / Bar Alignment"));
         assert_eq!(instructions, INTERPRETER_INSTRUCTIONS);
+    }
+
+    #[test]
+    fn tools_list_includes_compare_bounce_guardrails() {
+        let listed = dispatch(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#).unwrap();
+        let payload: Value = serde_json::from_str(&listed).unwrap();
+        let tools = payload["result"]["tools"].as_array().unwrap();
+        let compare = tools
+            .iter()
+            .find(|tool| tool["name"] == "compare_bounce")
+            .unwrap();
+        let description = compare["description"].as_str().unwrap();
+        assert!(description.contains(COMPARE_BOUNCE_GUARDRAIL));
+        assert!(description.contains("mode=\"mix\""));
+        assert!(description.contains("integrated_lufs < -11.5"));
+        assert!(description.contains("true_peak_dbtp < -0.8"));
+        assert!(description.contains("headroom_summary"));
+        assert!(description.contains("clusters[]"));
+        assert!(description.contains("p25–p75"));
+        assert!(description.contains("don't chase p50"));
+        assert!(description.contains("Measurements"));
+        assert!(description.contains("Interpretation"));
     }
 }
 
