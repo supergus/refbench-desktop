@@ -1,6 +1,6 @@
 //! Dark-studio palette matching refbench.app CSS tokens.
 
-use eframe::egui::{self, Color32, FontId, Stroke, Style, Visuals};
+use eframe::egui::{self, Color32, FontFamily, FontId, Stroke, Style, Visuals};
 
 pub const BG: Color32 = Color32::from_rgb(0x0B, 0x0C, 0x0F);
 pub const PANEL: Color32 = Color32::from_rgb(0x15, 0x18, 0x1F);
@@ -13,7 +13,16 @@ pub const CYAN: Color32 = Color32::from_rgb(0x38, 0xBD, 0xF8);
 pub const OK: Color32 = Color32::from_rgb(0x34, 0xD3, 0x99);
 pub const CRITICAL: Color32 = Color32::from_rgb(0xF8, 0x71, 0x71);
 
+const TITLE_FONT: &[u8] = include_bytes!("../assets/LiberationSans-Bold.ttf");
+const TITLE_FAMILY: &str = "refbench-title";
+
+pub fn title_font() -> FontId {
+    FontId::new(30.0, FontFamily::Name(TITLE_FAMILY.into()))
+}
+
 pub fn apply(ctx: &egui::Context) {
+    install_fonts(ctx);
+
     let mut visuals = Visuals::dark();
     visuals.dark_mode = true;
     visuals.override_text_color = Some(TEXT);
@@ -41,13 +50,27 @@ pub fn apply(ctx: &egui::Context) {
     let mut style: Style = (*ctx.style()).clone();
     style.spacing.item_spacing = egui::vec2(8.0, 8.0);
     style.spacing.button_padding = egui::vec2(12.0, 6.0);
-    style.text_styles.insert(
-        egui::TextStyle::Heading,
-        FontId::proportional(22.0),
-    );
-    style.text_styles.insert(
-        egui::TextStyle::Body,
-        FontId::proportional(14.0),
-    );
+    style
+        .text_styles
+        .insert(egui::TextStyle::Heading, FontId::proportional(22.0));
+    style
+        .text_styles
+        .insert(egui::TextStyle::Body, FontId::proportional(14.0));
     ctx.set_style(style);
+}
+
+fn install_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert(
+        TITLE_FAMILY.to_owned(),
+        egui::FontData::from_static(TITLE_FONT),
+    );
+    let mut title_family = vec![TITLE_FAMILY.to_owned()];
+    if let Some(proportional) = fonts.families.get(&FontFamily::Proportional) {
+        title_family.extend(proportional.iter().cloned());
+    }
+    fonts
+        .families
+        .insert(FontFamily::Name(TITLE_FAMILY.into()), title_family);
+    ctx.set_fonts(fonts);
 }

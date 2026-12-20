@@ -33,6 +33,12 @@ impl<'de> Deserialize<'de> for JsonF64 {
     }
 }
 
+impl Default for JsonF64 {
+    fn default() -> Self {
+        JsonF64(f64::NAN)
+    }
+}
+
 impl JsonSchema for JsonF64 {
     fn schema_name() -> String {
         "NullableNumber".to_string()
@@ -162,6 +168,73 @@ pub struct Loudness {
     pub momentary_max_lufs: JsonF64,
     pub peak_window: PeakWindow,
     pub standard: String,
+    /// Samples whose absolute value is within 0.01 dB of `sample_peak_dbfs`.
+    #[serde(default)]
+    pub near_ceiling_0_01db_count: Option<u64>,
+    #[serde(default)]
+    pub near_ceiling_0_01db_pct: JsonF64,
+    #[serde(default)]
+    pub near_ceiling_0_01db_per_minute: JsonF64,
+    /// Samples whose absolute value is within 0.1 dB of `sample_peak_dbfs`.
+    #[serde(default)]
+    pub near_ceiling_0_1db_count: Option<u64>,
+    #[serde(default)]
+    pub near_ceiling_0_1db_pct: JsonF64,
+    #[serde(default)]
+    pub near_ceiling_0_1db_per_minute: JsonF64,
+    /// `true_peak_dbtp - sample_peak_dbfs`. Positive values are inter-sample overshoot.
+    #[serde(default)]
+    pub isp_overshoot_db: JsonF64,
+    /// Typical non-silent body (verse) loudness outside the peak window.
+    #[serde(default)]
+    pub body_window: Option<BodyWindow>,
+    /// Peak-window versus body-window contrast.
+    #[serde(default)]
+    pub section_contrast: Option<SectionContrast>,
+    /// Peak-to-RMS crest in five analysis bands.
+    #[serde(default)]
+    pub band_crest_db: Option<BandCrestDb>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct BodyWindow {
+    #[serde(default)]
+    pub lufs: JsonF64,
+    #[serde(default)]
+    pub selection: Option<String>,
+    #[serde(default)]
+    pub active_floor_lufs: Option<f64>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct SectionContrast {
+    #[serde(default)]
+    pub peak_vs_body_lufs: JsonF64,
+    #[serde(default)]
+    pub peak_vs_body_brightness_db: JsonF64,
+    #[serde(default)]
+    pub peak_vs_body_width: JsonF64,
+    #[serde(default)]
+    pub brightness_hz: Option<Vec<f64>>,
+    #[serde(default)]
+    pub width_metric: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct BandCrestDb {
+    #[serde(default)]
+    pub sub_low_20_120: JsonF64,
+    #[serde(default)]
+    pub low_mid_120_500: JsonF64,
+    #[serde(default)]
+    pub mid_500_2000: JsonF64,
+    #[serde(default)]
+    pub presence_2000_6000: JsonF64,
+    #[serde(default)]
+    pub air_6000_20000: JsonF64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -203,6 +276,25 @@ pub struct Spectrum {
     pub octave_summary_db: OctaveSummaryDb,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub method: Option<String>,
+    /// Per-band p95 of 3 s / 1.5 s window LTAS levels. Optional on older vectors.
+    #[serde(default)]
+    pub third_octave_p95_db: Option<Vec<JsonF64>>,
+    /// Per-band maximum of 3 s / 1.5 s window LTAS levels.
+    #[serde(default)]
+    pub third_octave_max_db: Option<Vec<JsonF64>>,
+    /// Band dB minus the mean of adjacent neighbors (one neighbor at the edges).
+    #[serde(default)]
+    pub third_octave_prominence_db: Option<Vec<JsonF64>>,
+    #[serde(default)]
+    pub band_window_s: Option<f64>,
+    #[serde(default)]
+    pub band_hop_s: Option<f64>,
+    /// `p95 − p50` dB of 50 ms / 10 ms 12–20 kHz band energy.
+    #[serde(default)]
+    pub air_burstiness_12_20k_db: JsonF64,
+    /// `p90 − p10` dB of 50 ms / 10 ms 40–200 Hz band energy.
+    #[serde(default)]
+    pub low_end_recovery_40_200_db: JsonF64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -223,6 +315,15 @@ pub struct Stereo {
     pub low_end_phase_correlation_lt_120hz: JsonF64,
     pub full_band_phase_correlation: JsonF64,
     pub sibilance_side_5_7k: Sibilance,
+    /// Full-band `L_rms_db - R_rms_db`. Positive means left-heavy.
+    #[serde(default)]
+    pub lr_balance_db: JsonF64,
+    /// Same L−R RMS difference inside each of the six octave groups.
+    #[serde(default)]
+    pub lr_balance_octave_db: Option<OctaveSummaryDb>,
+    /// Per 1/3-octave `10*log10(E_M / (E_L + E_R))`. 0 dB is in-phase mono.
+    #[serde(default)]
+    pub mono_fold_loss_db: Option<Vec<JsonF64>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -309,16 +410,60 @@ pub fn track_vector_schema(fragments: &BTreeMap<String, Value>) -> Value {
     }
     force_const(&mut schema, "/properties/schema_version", SCHEMA_VERSION);
     force_const(&mut schema, "/properties/dsp_version", DSP_VERSION);
-    if let Some(required) = schema
-        .pointer_mut("/required")
-        .and_then(|v| v.as_array_mut())
-    {
-        required.retain(|item| {
-            !matches!(
-                item.as_str(),
-                Some("fine" | "dsp_modules" | "extensions" | "stft_frames" | "method")
-            )
-        });
+    const OPTIONAL_FIELDS: &[&str] = &[
+        "fine",
+        "dsp_modules",
+        "extensions",
+        "stft_frames",
+        "method",
+        "near_ceiling_0_01db_count",
+        "near_ceiling_0_01db_pct",
+        "near_ceiling_0_01db_per_minute",
+        "near_ceiling_0_1db_count",
+        "near_ceiling_0_1db_pct",
+        "near_ceiling_0_1db_per_minute",
+        "isp_overshoot_db",
+        "third_octave_p95_db",
+        "third_octave_max_db",
+        "third_octave_prominence_db",
+        "band_window_s",
+        "band_hop_s",
+        "lr_balance_db",
+        "lr_balance_octave_db",
+        "body_window",
+        "section_contrast",
+        "band_crest_db",
+        "air_burstiness_12_20k_db",
+        "low_end_recovery_40_200_db",
+        "mono_fold_loss_db",
+        "selection",
+        "active_floor_lufs",
+        "brightness_hz",
+        "width_metric",
+        "peak_vs_body_lufs",
+        "peak_vs_body_brightness_db",
+        "peak_vs_body_width",
+        "sub_low_20_120",
+        "low_mid_120_500",
+        "mid_500_2000",
+        "presence_2000_6000",
+        "air_6000_20000",
+    ];
+    strip_required(&mut schema, OPTIONAL_FIELDS);
+    for pointer in [
+        "/properties/loudness",
+        "/properties/spectrum",
+        "/properties/stereo",
+        "/$defs/Loudness",
+        "/$defs/Spectrum",
+        "/$defs/Stereo",
+        "/$defs/BodyWindow",
+        "/$defs/SectionContrast",
+        "/$defs/BandCrestDb",
+    ] {
+        if let Some(node) = schema.pointer_mut(pointer) {
+            strip_required(node, OPTIONAL_FIELDS);
+        }
     }
     if let Some(extensions) = schema.pointer_mut("/properties/extensions") {
         *extensions = json!({
@@ -338,6 +483,15 @@ pub fn track_vector_schema(fragments: &BTreeMap<String, Value>) -> Value {
         schema["x-refbench-module-schemas"] = json!(fragments);
     }
     schema
+}
+
+fn strip_required(schema: &mut Value, optional: &[&str]) {
+    if let Some(required) = schema
+        .pointer_mut("/required")
+        .and_then(|v| v.as_array_mut())
+    {
+        required.retain(|item| item.as_str().map(|name| !optional.contains(&name)).unwrap_or(true));
+    }
 }
 
 fn force_const(schema: &mut Value, pointer: &str, value: &str) {

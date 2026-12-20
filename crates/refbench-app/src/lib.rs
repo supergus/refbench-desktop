@@ -4,6 +4,7 @@
 //! `cargo test --workspace` can run without a display server.
 
 pub mod drop;
+pub mod icon;
 pub mod job_state;
 pub mod theme;
 
@@ -11,4 +12,5 @@ pub use drop::{
     default_project_title, detect_main_mix_index, expand_dropped_paths, is_gui_audio_path,
     scan_folder, SessionFiles,
 };
+pub use icon::{decode_app_icon, DecodedIcon};
 pub use job_state::{AnalyzeState, LoginState};

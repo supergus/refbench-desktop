@@ -467,6 +467,85 @@
     "loudness": {
       "additionalProperties": false,
       "properties": {
+        "band_crest_db": {
+          "additionalProperties": false,
+          "default": null,
+          "description": "Peak-to-RMS crest in five analysis bands.",
+          "properties": {
+            "air_6000_20000": {
+              "default": null,
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "low_mid_120_500": {
+              "default": null,
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "mid_500_2000": {
+              "default": null,
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "presence_2000_6000": {
+              "default": null,
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "sub_low_20_120": {
+              "default": null,
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "body_window": {
+          "additionalProperties": false,
+          "default": null,
+          "description": "Typical non-silent body (verse) loudness outside the peak window.",
+          "properties": {
+            "active_floor_lufs": {
+              "default": null,
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "lufs": {
+              "default": null,
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "selection": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "crest_factor_db": {
           "type": [
             "number",
@@ -479,6 +558,14 @@
             "null"
           ]
         },
+        "isp_overshoot_db": {
+          "default": null,
+          "description": "`true_peak_dbtp - sample_peak_dbfs`. Positive values are inter-sample overshoot.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
         "lra_lu": {
           "type": [
             "number",
@@ -486,6 +573,54 @@
           ]
         },
         "momentary_max_lufs": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "near_ceiling_0_01db_count": {
+          "default": null,
+          "description": "Samples whose absolute value is within 0.01 dB of `sample_peak_dbfs`.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "near_ceiling_0_01db_pct": {
+          "default": null,
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "near_ceiling_0_01db_per_minute": {
+          "default": null,
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "near_ceiling_0_1db_count": {
+          "default": null,
+          "description": "Samples whose absolute value is within 0.1 dB of `sample_peak_dbfs`.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "near_ceiling_0_1db_pct": {
+          "default": null,
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "near_ceiling_0_1db_per_minute": {
+          "default": null,
           "type": [
             "number",
             "null"
@@ -540,6 +675,56 @@
         "sample_peak_dbfs": {
           "type": [
             "number",
+            "null"
+          ]
+        },
+        "section_contrast": {
+          "additionalProperties": false,
+          "default": null,
+          "description": "Peak-window versus body-window contrast.",
+          "properties": {
+            "brightness_hz": {
+              "default": null,
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "peak_vs_body_brightness_db": {
+              "default": null,
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "peak_vs_body_lufs": {
+              "default": null,
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "peak_vs_body_width": {
+              "default": null,
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "width_metric": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
             "null"
           ]
         },
@@ -610,6 +795,30 @@
     "spectrum": {
       "additionalProperties": false,
       "properties": {
+        "air_burstiness_12_20k_db": {
+          "default": null,
+          "description": "`p95 − p50` dB of 50 ms / 10 ms 12–20 kHz band energy.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "band_hop_s": {
+          "default": null,
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "band_window_s": {
+          "default": null,
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
         "gate_dbfs": {
           "type": [
             "number",
@@ -620,6 +829,14 @@
           "format": "uint64",
           "minimum": 0.0,
           "type": "integer"
+        },
+        "low_end_recovery_40_200_db": {
+          "default": null,
+          "description": "`p90 − p10` dB of 50 ms / 10 ms 40–200 Hz band energy.",
+          "type": [
+            "number",
+            "null"
+          ]
         },
         "method": {
           "type": [
@@ -743,6 +960,48 @@
           },
           "type": "array"
         },
+        "third_octave_max_db": {
+          "default": null,
+          "description": "Per-band maximum of 3 s / 1.5 s window LTAS levels.",
+          "items": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "third_octave_p95_db": {
+          "default": null,
+          "description": "Per-band p95 of 3 s / 1.5 s window LTAS levels. Optional on older vectors.",
+          "items": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "third_octave_prominence_db": {
+          "default": null,
+          "description": "Band dB minus the mean of adjacent neighbors (one neighbor at the edges).",
+          "items": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "window": {
           "type": "string"
         }
@@ -781,7 +1040,84 @@
             "null"
           ]
         },
+        "lr_balance_db": {
+          "default": null,
+          "description": "Full-band `L_rms_db - R_rms_db`. Positive means left-heavy.",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "lr_balance_octave_db": {
+          "additionalProperties": false,
+          "default": null,
+          "description": "Same L−R RMS difference inside each of the six octave groups.",
+          "properties": {
+            "air_6000_20000": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "low_60_150": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "low_mid_150_500": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "mid_500_2000": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "presence_2000_6000": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "sub_20_60": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "air_6000_20000",
+            "low_60_150",
+            "low_mid_150_500",
+            "mid_500_2000",
+            "presence_2000_6000",
+            "sub_20_60"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "mid_third_octave_db": {
+          "items": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "mono_fold_loss_db": {
+          "default": null,
+          "description": "Per 1/3-octave `10*log10(E_M / (E_L + E_R))`. 0 dB is in-phase mono.",
           "items": {
             "type": [
               "number",

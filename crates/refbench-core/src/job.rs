@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use refbench_dsp::{analyze_file, analyze_stem_integrity, decode_buffer, Detail};
+use refbench_dsp::{analyze_file, analyze_file_with_mask, analyze_stem_integrity, decode_buffer, kept_frame_mask_file, Detail};
 use serde_json::Value;
 
 use crate::config;
@@ -290,6 +290,7 @@ fn measure_stem_payloads(
         .ok_or_else(|| {
             "bounce has no applied_gain_db, so stems cannot share its scale".to_string()
         })?;
+    let mask = kept_frame_mask_file(&request.mix, Some(gain)).map_err(|err| err.to_string())?;
     let mut stem_payloads = Vec::new();
     let total = request.stems.len();
     for (offset, path) in request.stems.iter().enumerate() {
@@ -299,8 +300,8 @@ fn measure_stem_payloads(
             total,
             name,
         });
-        let vector =
-            analyze_file(path, Detail::Compact, Some(gain)).map_err(|err| err.to_string())?;
+        let vector = analyze_file_with_mask(path, Detail::Compact, Some(gain), Some(&mask))
+            .map_err(|err| err.to_string())?;
         stem_payloads.push(stem_entry(path, &vector));
     }
     Ok(stem_payloads)

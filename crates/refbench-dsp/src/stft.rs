@@ -99,6 +99,22 @@ pub fn gate_frames(frame_ms_l: &[f64], frame_ms_r: &[f64]) -> (Vec<bool>, f64) {
     (keep, gate)
 }
 
+/// Prefer a bounce kept-frame mask when its length matches this file's STFT.
+/// A mismatched or empty mask falls back to this file's own `gate_frames`.
+pub fn resolve_keep(
+    frame_ms_l: &[f64],
+    frame_ms_r: &[f64],
+    bounce_mask: Option<&[bool]>,
+) -> (Vec<bool>, f64, bool) {
+    let (own_keep, gate) = gate_frames(frame_ms_l, frame_ms_r);
+    if let Some(mask) = bounce_mask {
+        if mask.len() == own_keep.len() && mask.iter().any(|keep| *keep) {
+            return (mask.to_vec(), gate, true);
+        }
+    }
+    (own_keep, gate, false)
+}
+
 pub fn mean_kept(psd: &[f64], n_freq: usize, n_frames: usize, keep: &[bool]) -> Vec<f64> {
     let n_keep = keep.iter().take(n_frames).filter(|k| **k).count();
     let n_keep = n_keep.max(1) as f64;

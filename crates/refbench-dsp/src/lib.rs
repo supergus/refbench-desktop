@@ -19,10 +19,15 @@ mod resample;
 mod stereo;
 mod stem_integrity;
 mod stft;
+mod tier2;
 mod util;
 mod vector;
 
-pub use analyze::{analyze_file, analyze_interleaved, analyze_stereo, Detail};
+pub use analyze::{
+    analyze_file, analyze_file_with_mask, analyze_interleaved, analyze_interleaved_with_mask,
+    analyze_stereo, analyze_stereo_with_mask, kept_frame_mask_file, kept_frame_mask_interleaved,
+    kept_frame_mask_stereo, Detail,
+};
 pub use audio::decode_file;
 pub use context::{AnalysisContext, CachedStft};
 pub use error::DspError;

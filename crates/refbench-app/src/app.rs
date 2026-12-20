@@ -22,8 +22,10 @@ use refbench_core::{
 
 const PRIVACY_NOTE: &str =
     "Audio stays 100% local — only the analysis is passed to RefBench servers.";
+const DETAIL_FONT_SIZE: f32 = 14.0;
+const HEADER_ICON_SIZE: f32 = 32.0;
 const LOGIN_PERSIST_NOTE: &str =
-    "Login persists across app restarts until you explicitly sign out. Unsigned-in runs still save local .txt and .json files next to the mix.";
+    "After logging in, you may close the app. Login status will persist until you open the app again and explicitly log out.";
 
 enum WorkerMsg {
     Progress(JobProgress),
@@ -43,6 +45,7 @@ pub struct RefBenchApp {
     login_cancel: Option<Arc<AtomicBool>>,
     drop_error: Option<String>,
     pending: Option<PendingAnalyze>,
+    icon_texture: Option<egui::TextureHandle>,
 }
 
 impl RefBenchApp {
@@ -66,6 +69,7 @@ impl RefBenchApp {
             login_cancel: None,
             drop_error: None,
             pending: None,
+            icon_texture: None,
         }
     }
 
@@ -313,11 +317,33 @@ impl eframe::App for RefBenchApp {
 }
 
 impl RefBenchApp {
+    fn header_icon_texture(&mut self, ctx: &egui::Context) -> Option<egui::TextureHandle> {
+        if self.icon_texture.is_none() {
+            if let Ok(icon) = refbench_app::decode_app_icon() {
+                let image = egui::ColorImage::from_rgba_unmultiplied(
+                    [icon.width as usize, icon.height as usize],
+                    &icon.rgba,
+                );
+                self.icon_texture =
+                    Some(ctx.load_texture("refbench-icon", image, egui::TextureOptions::LINEAR));
+            }
+        }
+        self.icon_texture.clone()
+    }
+
     fn header(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         ui.horizontal(|ui| {
+            if let Some(texture) = self.header_icon_texture(ctx) {
+                let size = egui::vec2(HEADER_ICON_SIZE, HEADER_ICON_SIZE);
+                ui.add(
+                    egui::Image::from_texture(&texture)
+                        .fit_to_exact_size(size)
+                        .sense(Sense::hover()),
+                );
+            }
             ui.label(
-                RichText::new(format!("RefBench {}", env!("CARGO_PKG_VERSION")))
-                    .heading()
+                RichText::new("RefBench")
+                    .font(theme::title_font())
                     .color(theme::TEXT),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -342,22 +368,37 @@ impl RefBenchApp {
                 {
                     self.start_login(ctx);
                 }
-                ui.label(RichText::new(config::status_line(&self.config)).color(if self.signed_in() {
-                    theme::OK
-                } else {
-                    theme::MUTED
-                }));
+                ui.label(
+                    RichText::new(config::status_line(&self.config))
+                        .color(if self.signed_in() {
+                            theme::OK
+                        } else {
+                            theme::MUTED
+                        })
+                        .size(DETAIL_FONT_SIZE),
+                );
             });
         });
-        ui.label(RichText::new(PRIVACY_NOTE).color(theme::MUTED).small());
+        ui.label(
+            RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
+                .color(theme::MUTED)
+                .size(DETAIL_FONT_SIZE),
+        );
+        ui.label(
+            RichText::new(PRIVACY_NOTE)
+                .color(theme::MUTED)
+                .size(DETAIL_FONT_SIZE),
+        );
+        ui.label(
+            RichText::new(LOGIN_PERSIST_NOTE)
+                .color(theme::MUTED)
+                .size(DETAIL_FONT_SIZE),
+        );
         if matches!(self.login, LoginState::Waiting) {
             ui.label(
                 RichText::new("Waiting for browser sign-in… complete login in the opened window.")
                     .color(theme::CYAN),
             );
-        }
-        if !self.signed_in() {
-            ui.label(RichText::new(LOGIN_PERSIST_NOTE).color(theme::MUTED).small());
         }
         if let Some(err) = &self.error {
             ui.add_space(6.0);
@@ -408,22 +449,7 @@ impl RefBenchApp {
             });
 
         ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Bus Stems").color(theme::CYAN).strong());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Clear").clicked() {
-                    self.files.clear();
-                }
-                if ui.button("Add Bus Stems…").clicked() {
-                    if let Some(paths) = rfd::FileDialog::new()
-                        .add_filter("Audio", &["wav", "aif", "aiff", "flac"])
-                        .pick_files()
-                    {
-                        self.files.add_stems(&paths);
-                    }
-                }
-            });
-        });
+        ui.label(RichText::new("Bus Stems").color(theme::CYAN).strong());
         egui::Frame::none()
             .fill(theme::PANEL)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
@@ -431,7 +457,8 @@ impl RefBenchApp {
             .show(ui, |ui| {
                 if self.files.stems.is_empty() {
                     ui.label(
-                        RichText::new("Optional. Drop stems or a folder of buses.").color(theme::MUTED),
+                        RichText::new("Optional. Drop stems or a folder of buses.")
+                            .color(theme::MUTED),
                     );
                 }
                 let mut promote = None;
@@ -455,6 +482,19 @@ impl RefBenchApp {
                 if let Some(index) = remove {
                     self.files.remove_stem(index);
                 }
+                ui.horizontal(|ui| {
+                    if ui.button("Add Bus Stems…").clicked() {
+                        if let Some(paths) = rfd::FileDialog::new()
+                            .add_filter("Audio", &["wav", "aif", "aiff", "flac"])
+                            .pick_files()
+                        {
+                            self.files.add_stems(&paths);
+                        }
+                    }
+                    if ui.button("Clear").clicked() {
+                        self.files.clear();
+                    }
+                });
             });
         if let Some(err) = &self.drop_error {
             ui.label(RichText::new(err).color(theme::CRITICAL).small());
@@ -482,16 +522,13 @@ impl RefBenchApp {
             );
         });
         ui.add_enabled_ui(self.signed_in(), |ui| {
-            ui.checkbox(
-                &mut self.sync_enabled,
-                "Sync analysis to RefBench account",
-            );
+            ui.checkbox(&mut self.sync_enabled, "Sync analysis to RefBench account");
         });
         if !self.signed_in() {
             ui.label(
                 RichText::new("Sign in to sync. Local reports are still written next to the mix.")
                     .color(theme::MUTED)
-                    .small(),
+                    .size(DETAIL_FONT_SIZE),
             );
         }
     }
@@ -504,8 +541,9 @@ impl RefBenchApp {
         } else {
             "Analyze Locally"
         };
-        let button = egui::Button::new(RichText::new(label).color(Color32::from_rgb(0x14, 0x10, 0x0A)))
-            .fill(theme::AMBER);
+        let button =
+            egui::Button::new(RichText::new(label).color(Color32::from_rgb(0x14, 0x10, 0x0A)))
+                .fill(theme::AMBER);
         if ui.add_enabled(enabled, button).clicked() {
             self.start_analyze(ctx);
         }
@@ -567,7 +605,12 @@ impl RefBenchApp {
                     .show(ui, |ui| {
                         ui.label(RichText::new("Analysis").color(theme::OK).strong());
                         ui.columns(4, |cols| {
-                            metric(&mut cols[0], "Integrated LUFS", summary.integrated_lufs, "LUFS");
+                            metric(
+                                &mut cols[0],
+                                "Integrated LUFS",
+                                summary.integrated_lufs,
+                                "LUFS",
+                            );
                             metric(&mut cols[1], "True Peak", summary.true_peak_dbtp, "dBTP");
                             metric(&mut cols[2], "Loudness Range", summary.lra_lu, "LU");
                             cols[3].label(RichText::new("Stems").color(theme::MUTED).small());
@@ -612,13 +655,15 @@ impl RefBenchApp {
                         }
                         ui.horizontal(|ui| {
                             if ui.button("Open .txt report").clicked() {
-                                if let Err(err) = open::open_path(std::path::Path::new(&summary.text_path))
+                                if let Err(err) =
+                                    open::open_path(std::path::Path::new(&summary.text_path))
                                 {
                                     self.error = Some(err);
                                 }
                             }
                             if ui.button("Open .json report").clicked() {
-                                if let Err(err) = open::open_path(std::path::Path::new(&summary.json_path))
+                                if let Err(err) =
+                                    open::open_path(std::path::Path::new(&summary.json_path))
                                 {
                                     self.error = Some(err);
                                 }
