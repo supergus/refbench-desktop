@@ -1,5 +1,6 @@
 //! RefBench desktop window: auth, drop slots, analyze, and local reports.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -7,7 +8,9 @@ use std::sync::Arc;
 use std::thread;
 
 use eframe::egui::{self, Color32, RichText, Sense};
-use refbench_app::drop::SessionFiles;
+use refbench_app::drop::{
+    session_lossy_notice, SessionFiles, ALL_AUDIO_EXTENSIONS, LOSSLESS_AUDIO_EXTENSIONS,
+};
 use refbench_app::job_state::{
     apply_progress, can_start_analyze, finish_analyze_err, finish_analyze_ok, finish_login_err,
     finish_login_ok, has_analyze_destination, sign_out, start_analyze, start_login, warn_summary,
@@ -65,6 +68,7 @@ pub struct RefBenchApp {
     drop_error: Option<String>,
     pending: Option<PendingAnalyze>,
     icon_texture: Option<egui::TextureHandle>,
+    confirmed_lossy: HashMap<PathBuf, bool>,
     reference_mode: ReferenceMode,
     collections: Vec<CollectionChoice>,
     collections_loading: bool,
@@ -102,6 +106,7 @@ impl RefBenchApp {
             drop_error: None,
             pending: None,
             icon_texture: None,
+            confirmed_lossy: HashMap::new(),
             reference_mode: ReferenceMode::Agent,
             collections: Vec::new(),
             collections_loading: false,
@@ -115,6 +120,17 @@ impl RefBenchApp {
             collections_rx: None,
             tracks_rx: None,
         }
+    }
+
+    pub fn with_paths(paths: Vec<PathBuf>) -> Self {
+        let mut app = Self::new();
+        if !paths.is_empty() {
+            match app.files.apply_paths(&paths) {
+                Ok(()) => app.refresh_lossy_confirmation(),
+                Err(err) => app.drop_error = Some(err),
+            }
+        }
+        app
     }
 
     fn signed_in(&self) -> bool {
@@ -266,6 +282,7 @@ impl RefBenchApp {
                             self.pending = None;
                             self.analyze = finish_analyze_ok(done);
                             self.error = None;
+                            self.refresh_lossy_confirmation();
                         }
                         Ok(AnalyzeJobOutcome::WarnMismatch { integrity, pending }) => {
                             self.pending = Some(pending);
@@ -341,9 +358,44 @@ impl RefBenchApp {
             return;
         }
         match self.files.apply_paths(&dropped) {
-            Ok(()) => self.drop_error = None,
+            Ok(()) => {
+                self.drop_error = None;
+                self.refresh_lossy_confirmation();
+            }
             Err(err) => self.drop_error = Some(err),
         }
+    }
+
+    fn refresh_lossy_confirmation(&mut self) {
+        let mut paths = Vec::new();
+        if let Some(mix) = &self.files.main_mix {
+            paths.push(mix.clone());
+        }
+        paths.extend(self.files.stems.iter().cloned());
+        self.confirmed_lossy
+            .retain(|path, _| paths.iter().any(|item| item == path));
+        for path in paths {
+            if self.confirmed_lossy.contains_key(&path) {
+                continue;
+            }
+            if let Ok(probe) = refbench_dsp::probe_file(&path) {
+                self.confirmed_lossy.insert(path, probe.lossy);
+            }
+        }
+    }
+
+    fn lossy_notice(&self) -> Option<&'static str> {
+        session_lossy_notice(&self.files, &self.confirmed_lossy)
+    }
+
+    fn amber_notice(ui: &mut egui::Ui, text: &str) {
+        egui::Frame::none()
+            .fill(Color32::from_rgb(0x2A, 0x22, 0x12))
+            .stroke(egui::Stroke::new(1.0, theme::AMBER))
+            .inner_margin(8.0)
+            .show(ui, |ui| {
+                ui.label(RichText::new(text).color(theme::AMBER));
+            });
     }
 
     fn start_login(&mut self, ctx: &egui::Context) {
@@ -631,23 +683,28 @@ impl RefBenchApp {
                     }
                     None => {
                         ui.label(
-                            RichText::new("Drop a WAV, AIFF, or FLAC mix here").color(theme::MUTED),
+                            RichText::new("Drop a WAV, AIFF, FLAC, or other audio mix here")
+                                .color(theme::MUTED),
                         );
                     }
                 }
                 ui.horizontal(|ui| {
                     if ui.button("Choose Main Mix…").clicked() {
                         if let Some(path) = rfd::FileDialog::new()
-                            .add_filter("Audio", &["wav", "aif", "aiff", "flac"])
+                            .add_filter("Lossless audio", LOSSLESS_AUDIO_EXTENSIONS)
+                            .add_filter("All audio", ALL_AUDIO_EXTENSIONS)
                             .pick_file()
                         {
                             self.files.set_main_mix(path);
+                            self.refresh_lossy_confirmation();
                         }
                     }
                     if ui.button("Choose Folder…").clicked() {
                         if let Some(path) = rfd::FileDialog::new().pick_folder() {
                             if let Err(err) = self.files.apply_paths(&[path]) {
                                 self.drop_error = Some(err);
+                            } else {
+                                self.refresh_lossy_confirmation();
                             }
                         }
                     }
@@ -684,24 +741,33 @@ impl RefBenchApp {
                 }
                 if let Some(index) = promote {
                     self.files.promote_stem(index);
+                    self.refresh_lossy_confirmation();
                 }
                 if let Some(index) = remove {
                     self.files.remove_stem(index);
+                    self.refresh_lossy_confirmation();
                 }
                 ui.horizontal(|ui| {
                     if ui.button("Add Bus Stems…").clicked() {
                         if let Some(paths) = rfd::FileDialog::new()
-                            .add_filter("Audio", &["wav", "aif", "aiff", "flac"])
+                            .add_filter("Lossless audio", LOSSLESS_AUDIO_EXTENSIONS)
+                            .add_filter("All audio", ALL_AUDIO_EXTENSIONS)
                             .pick_files()
                         {
                             self.files.add_stems(&paths);
+                            self.refresh_lossy_confirmation();
                         }
                     }
                     if ui.button("Clear").clicked() {
                         self.files.clear();
+                        self.confirmed_lossy.clear();
                     }
                 });
             });
+        if let Some(notice) = self.lossy_notice() {
+            ui.add_space(6.0);
+            Self::amber_notice(ui, notice);
+        }
         if let Some(err) = &self.drop_error {
             ui.label(RichText::new(err).color(theme::CRITICAL).small());
         }
@@ -969,6 +1035,7 @@ impl RefBenchApp {
     }
 
     fn progress_and_results(&mut self, ui: &mut egui::Ui) {
+        let lossy_notice = self.lossy_notice();
         match &self.analyze {
             AnalyzeState::Idle => {}
             AnalyzeState::Running { status, fraction } => {
@@ -1023,6 +1090,11 @@ impl RefBenchApp {
                     .inner_margin(12.0)
                     .show(ui, |ui| {
                         ui.label(RichText::new("Analysis").color(theme::OK).strong());
+                        if let Some(notice) = lossy_notice {
+                            ui.add_space(6.0);
+                            Self::amber_notice(ui, notice);
+                            ui.add_space(6.0);
+                        }
                         ui.columns(4, |cols| {
                             metric(
                                 &mut cols[0],

@@ -44,7 +44,7 @@ Here is how to verify each claim in the source:
 
 Start at `crates/refbench-dsp/src/audio.rs` (`decode_file`) and `crates/refbench-dsp/src/analyze.rs` (`analyze_file`, `prepare_file`).
 
-- WAV, FLAC, AIFF, MP3, M4A (ALAC or AAC), Ogg Vorbis, and CAF are decoded in process memory.
+- WAV, FLAC, AIFF, MP3, AAC, M4A/MP4 (ALAC or AAC), Ogg Vorbis, and CAF are decoded in process memory. Lossy encodes still analyze and record a non-fatal note.
 - There is no decoder cache.
 - `analyze_file` returns a JSON statistics document. The PCM buffers are locals and drop when the call returns.
 - The TrackVector schema in `schemas/track-vector.schema.json` has no filesystem path, no PCM array, no album art, no phase spectrum, and no invertible STFT frames. `input.samples` is a frame count. `spectrum.stft_frame` / `spectrum.stft_frames` are sizes and counts, not spectra.

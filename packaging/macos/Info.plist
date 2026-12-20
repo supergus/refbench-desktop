@@ -53,6 +53,31 @@
 			</array>
 		</dict>
 		<dict>
+			<key>CFBundleTypeExtensions</key>
+			<array>
+				<string>wave</string>
+				<string>caf</string>
+				<string>mp3</string>
+				<string>m4a</string>
+				<string>mp4</string>
+				<string>aac</string>
+				<string>ogg</string>
+			</array>
+			<key>CFBundleTypeName</key>
+			<string>Additional audio</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.wav</string>
+				<string>com.apple.coreaudio-format</string>
+				<string>public.mp3</string>
+				<string>public.mpeg-4-audio</string>
+				<string>public.aac-audio</string>
+				<string>org.xiph.ogg</string>
+			</array>
+		</dict>
+		<dict>
 			<key>CFBundleTypeName</key>
 			<string>Folder</string>
 			<key>CFBundleTypeRole</key>

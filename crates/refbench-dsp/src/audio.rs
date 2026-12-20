@@ -1,16 +1,35 @@
-//! In-memory decoders for WAV, FLAC, AIFF, MP3, M4A, Ogg Vorbis, and CAF.
+//! In-memory decoders for WAV, FLAC, AIFF, MP3, AAC, M4A/MP4, Ogg Vorbis, and CAF.
 //!
 //! The file bytes and the decoded PCM live only inside the analysis call.
 //! There is no decoder cache. `hound` and `claxon` handle ordinary files.
 //! `RF64` / `BW64` and any WAV, FLAC, or AIFF that those decoders reject
-//! fall back to `symphonia`. ISO MP4, Ogg Vorbis, and Core Audio (CAF)
-//! are decoded only by `symphonia` and then dropped.
+//! fall back to `symphonia`. ISO MP4, ADTS AAC, Ogg Vorbis, and Core Audio
+//! (CAF) are decoded only by `symphonia` and then dropped.
 
 use std::fs::File;
 use std::io::{Cursor, Read};
 use std::path::Path;
 
 use crate::error::DspError;
+
+/// Non-fatal notice shown when a bounce or stem is a lossy encode.
+pub const LOSSY_FORMAT_WARNING: &str = "Lossy format selected — measurements may differ from a lossless WAV/AIFF/FLAC bounce (especially high frequencies and true peak). Analysis still runs normally.";
+
+/// Immediate GUI hint before a container is decoded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LossyHint {
+    Lossless,
+    Lossy,
+    /// `.m4a` / `.mp4` may be AAC or ALAC until the codec is known.
+    ConfirmAfterDecode,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AudioProbe {
+    pub format: String,
+    pub codec: String,
+    pub lossy: bool,
+}
 
 #[derive(Clone, Debug)]
 pub struct Decoded {
@@ -21,30 +40,23 @@ pub struct Decoded {
     pub mono_promoted: bool,
     pub channels_truncated: bool,
     pub format: String,
+    pub codec: String,
+    pub lossy: bool,
+}
+
+/// Decode a local audio file. Alias kept for callers that look for `read_audio`.
+pub fn read_audio(path: &Path) -> Result<Decoded, DspError> {
+    decode_file(path)
 }
 
 pub fn decode_file(path: &Path) -> Result<Decoded, DspError> {
-    let mut file =
-        File::open(path).map_err(|e| DspError::Io(format!("{} ({e})", path.display())))?;
-    let mut head = [0u8; 12];
-    let n = file
-        .read(&mut head)
-        .map_err(|e| DspError::Io(e.to_string()))?;
-    if n < 12 {
-        return Err(DspError::UnsupportedFormat(
-            "file is too small to be WAV, FLAC, AIFF, MP3, M4A, Ogg, or CAF".into(),
-        ));
-    }
-    let id = &head[0..4];
-    let form = &head[8..12];
-    if (id == b"RF64" || id == b"BW64") && form == b"WAVE" {
-        let data = read_rest(file, &head)?;
-        // Symphonia 0.5 reads RIFF. Rewrite the 64-bit container into a RIFF
-        // image, keeping ds64 so the real data length can be restored.
-        let normalized = normalize_rf64_bw64(&data);
-        read_with_symphonia(&normalized, "wav", "wav")
-    } else if id == b"RIFF" && form == b"WAVE" {
-        match read_wav(path) {
+    let sniffed = sniff_path(path)?;
+    match sniffed {
+        Sniffed::Rf64(data) => {
+            let normalized = normalize_rf64_bw64(&data);
+            read_with_symphonia(&normalized, "wav", "wav")
+        }
+        Sniffed::Wav => match read_wav(path) {
             Ok(decoded) => Ok(decoded),
             Err(primary) => {
                 let data = std::fs::read(path).map_err(|e| DspError::Io(e.to_string()))?;
@@ -54,9 +66,8 @@ pub fn decode_file(path: &Path) -> Result<Decoded, DspError> {
                     ))
                 })
             }
-        }
-    } else if id == b"fLaC" {
-        match read_flac(path) {
+        },
+        Sniffed::Flac => match read_flac(path) {
             Ok(decoded) => Ok(decoded),
             Err(primary) => {
                 let data = std::fs::read(path).map_err(|e| DspError::Io(e.to_string()))?;
@@ -66,34 +77,149 @@ pub fn decode_file(path: &Path) -> Result<Decoded, DspError> {
                     ))
                 })
             }
-        }
-    } else if id == b"FORM" && (form == b"AIFF" || form == b"AIFC") {
-        let data = read_rest(file, &head)?;
-        match read_aiff(&data) {
+        },
+        Sniffed::Aiff(data) => match read_aiff(&data) {
             Ok(decoded) => Ok(decoded),
             Err(primary) => read_with_symphonia(&data, "aiff", "aiff").map_err(|fallback| {
                 DspError::Io(format!(
                     "{primary}; symphonia aiff fallback failed: {fallback}"
                 ))
             }),
-        }
-    } else if &head[0..3] == b"ID3" || mp3_frame_sync(&head) {
+        },
+        Sniffed::Compressed {
+            data,
+            extension,
+            format,
+        } => read_with_symphonia(&data, extension, format),
+    }
+}
+
+/// Read container and codec without keeping PCM. Used by the GUI to confirm
+/// whether an `.m4a` / `.mp4` bounce is AAC or ALAC.
+pub fn probe_file(path: &Path) -> Result<AudioProbe, DspError> {
+    let sniffed = sniff_path(path)?;
+    match sniffed {
+        Sniffed::Rf64(_) | Sniffed::Wav => Ok(AudioProbe {
+            format: "wav".into(),
+            codec: "pcm".into(),
+            lossy: false,
+        }),
+        Sniffed::Flac => Ok(AudioProbe {
+            format: "flac".into(),
+            codec: "flac".into(),
+            lossy: false,
+        }),
+        Sniffed::Aiff(_) => Ok(AudioProbe {
+            format: "aiff".into(),
+            codec: "pcm".into(),
+            lossy: false,
+        }),
+        Sniffed::Compressed {
+            data,
+            extension,
+            format,
+        } => probe_with_symphonia(&data, extension, format),
+    }
+}
+
+pub fn lossy_hint_for_path(path: &Path) -> LossyHint {
+    match path_extension(path).as_deref() {
+        Some("mp3" | "ogg" | "aac") => LossyHint::Lossy,
+        Some("m4a" | "mp4") => LossyHint::ConfirmAfterDecode,
+        Some("wav" | "wave" | "aif" | "aiff" | "flac" | "caf") => LossyHint::Lossless,
+        _ => LossyHint::Lossless,
+    }
+}
+
+pub fn is_supported_audio_extension(ext: &str) -> bool {
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "wav" | "wave" | "aif" | "aiff" | "flac" | "caf" | "mp3" | "m4a" | "mp4" | "aac" | "ogg"
+    )
+}
+
+fn path_extension(path: &Path) -> Option<String> {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.to_ascii_lowercase())
+}
+
+enum Sniffed {
+    Rf64(Vec<u8>),
+    Wav,
+    Flac,
+    Aiff(Vec<u8>),
+    Compressed {
+        data: Vec<u8>,
+        extension: &'static str,
+        format: &'static str,
+    },
+}
+
+fn sniff_path(path: &Path) -> Result<Sniffed, DspError> {
+    let mut file =
+        File::open(path).map_err(|e| DspError::Io(format!("{} ({e})", path.display())))?;
+    let mut head = [0u8; 12];
+    let n = file
+        .read(&mut head)
+        .map_err(|e| DspError::Io(e.to_string()))?;
+    if n < 12 {
+        return Err(DspError::UnsupportedFormat(
+            "file is too small to be WAV, FLAC, AIFF, MP3, AAC, M4A, MP4, Ogg, or CAF".into(),
+        ));
+    }
+    let id = &head[0..4];
+    let form = &head[8..12];
+    if (id == b"RF64" || id == b"BW64") && form == b"WAVE" {
         let data = read_rest(file, &head)?;
-        read_with_symphonia(&data, "mp3", "mp3")
+        // Symphonia 0.5 reads RIFF. Rewrite the 64-bit container into a RIFF
+        // image, keeping ds64 so the real data length can be restored.
+        Ok(Sniffed::Rf64(data))
+    } else if id == b"RIFF" && form == b"WAVE" {
+        Ok(Sniffed::Wav)
+    } else if id == b"fLaC" {
+        Ok(Sniffed::Flac)
+    } else if id == b"FORM" && (form == b"AIFF" || form == b"AIFC") {
+        Ok(Sniffed::Aiff(read_rest(file, &head)?))
+    } else if adts_sync(&head) {
+        Ok(Sniffed::Compressed {
+            data: read_rest(file, &head)?,
+            extension: "aac",
+            format: "aac",
+        })
+    } else if &head[0..3] == b"ID3" || mp3_frame_sync(&head) {
+        Ok(Sniffed::Compressed {
+            data: read_rest(file, &head)?,
+            extension: "mp3",
+            format: "mp3",
+        })
     } else if &head[4..8] == b"ftyp" {
         // ISO BMFF: size at bytes 0..4, box type `ftyp` at 4..8.
         // Covers .m4a, .mp4 audio, ALAC, and AAC. PCM stays in this buffer.
-        let data = read_rest(file, &head)?;
-        read_with_symphonia(&data, "m4a", "m4a")
+        let extension = match path_extension(path).as_deref() {
+            Some("mp4") => "mp4",
+            _ => "m4a",
+        };
+        Ok(Sniffed::Compressed {
+            data: read_rest(file, &head)?,
+            extension,
+            format: "m4a",
+        })
     } else if id == b"OggS" {
-        let data = read_rest(file, &head)?;
-        read_with_symphonia(&data, "ogg", "ogg")
+        Ok(Sniffed::Compressed {
+            data: read_rest(file, &head)?,
+            extension: "ogg",
+            format: "ogg",
+        })
     } else if id == b"caff" {
-        let data = read_rest(file, &head)?;
-        read_with_symphonia(&data, "caf", "caf")
+        Ok(Sniffed::Compressed {
+            data: read_rest(file, &head)?,
+            extension: "caf",
+            format: "caf",
+        })
     } else {
         Err(DspError::UnsupportedFormat(
-            "only WAV, FLAC, AIFF, MP3, M4A, Ogg Vorbis, and CAF are accepted".into(),
+            "only WAV, FLAC, AIFF, MP3, AAC, M4A, MP4, Ogg Vorbis, and CAF are accepted".into(),
         ))
     }
 }
@@ -166,14 +292,33 @@ fn mp3_frame_sync(head: &[u8]) -> bool {
     head.len() >= 2 && head[0] == 0xff && (head[1] & 0xe0) == 0xe0
 }
 
-fn read_with_symphonia(
+/// ADTS AAC uses a 12-bit sync and a layer field of 00, unlike MPEG Layer III.
+fn adts_sync(head: &[u8]) -> bool {
+    head.len() >= 2 && head[0] == 0xff && (head[1] & 0xf6) == 0xf0
+}
+
+fn probe_with_symphonia(
     data: &[u8],
     extension: &str,
     format_label: &'static str,
-) -> Result<Decoded, DspError> {
-    use symphonia::core::audio::SampleBuffer;
-    use symphonia::core::codecs::DecoderOptions;
-    use symphonia::core::errors::Error as SymphoniaError;
+) -> Result<AudioProbe, DspError> {
+    let probed = probe_symphonia(data, extension, format_label)?;
+    let track = probed.format.default_track().ok_or_else(|| {
+        DspError::UnsupportedFormat(format!("{format_label} file has no audio track"))
+    })?;
+    let codec = codec_name(track.codec_params.codec);
+    Ok(AudioProbe {
+        format: format_label.to_string(),
+        codec: codec.clone(),
+        lossy: codec_is_lossy(track.codec_params.codec, format_label),
+    })
+}
+
+fn probe_symphonia(
+    data: &[u8],
+    extension: &str,
+    format_label: &'static str,
+) -> Result<symphonia::core::probe::ProbeResult, DspError> {
     use symphonia::core::formats::FormatOptions;
     use symphonia::core::io::MediaSourceStream;
     use symphonia::core::meta::MetadataOptions;
@@ -182,18 +327,112 @@ fn read_with_symphonia(
     let stream = MediaSourceStream::new(Box::new(Cursor::new(data.to_vec())), Default::default());
     let mut hint = Hint::new();
     hint.with_extension(extension);
-    let probed = symphonia::default::get_probe()
+    symphonia::default::get_probe()
         .format(
             &hint,
             stream,
             &FormatOptions::default(),
             &MetadataOptions::default(),
         )
-        .map_err(|err| DspError::Io(format!("{format_label} probe failed: {err}")))?;
+        .map_err(|err| DspError::Io(format!("{format_label} probe failed: {err}")))
+}
+
+fn codec_name(codec: symphonia::core::codecs::CodecType) -> String {
+    use symphonia::core::codecs::*;
+    match codec {
+        CODEC_TYPE_AAC => "aac".into(),
+        CODEC_TYPE_ALAC => "alac".into(),
+        CODEC_TYPE_MP3 => "mp3".into(),
+        CODEC_TYPE_MP2 => "mp2".into(),
+        CODEC_TYPE_MP1 => "mp1".into(),
+        CODEC_TYPE_VORBIS => "vorbis".into(),
+        CODEC_TYPE_FLAC => "flac".into(),
+        CODEC_TYPE_OPUS => "opus".into(),
+        other if pcm_codec(other) => "pcm".into(),
+        _ => format!("codec-{codec}"),
+    }
+}
+
+fn pcm_codec(codec: symphonia::core::codecs::CodecType) -> bool {
+    use symphonia::core::codecs::*;
+    matches!(
+        codec,
+        CODEC_TYPE_PCM_S32LE
+            | CODEC_TYPE_PCM_S32LE_PLANAR
+            | CODEC_TYPE_PCM_S32BE
+            | CODEC_TYPE_PCM_S32BE_PLANAR
+            | CODEC_TYPE_PCM_S24LE
+            | CODEC_TYPE_PCM_S24LE_PLANAR
+            | CODEC_TYPE_PCM_S24BE
+            | CODEC_TYPE_PCM_S24BE_PLANAR
+            | CODEC_TYPE_PCM_S16LE
+            | CODEC_TYPE_PCM_S16LE_PLANAR
+            | CODEC_TYPE_PCM_S16BE
+            | CODEC_TYPE_PCM_S16BE_PLANAR
+            | CODEC_TYPE_PCM_S8
+            | CODEC_TYPE_PCM_S8_PLANAR
+            | CODEC_TYPE_PCM_U32LE
+            | CODEC_TYPE_PCM_U32LE_PLANAR
+            | CODEC_TYPE_PCM_U32BE
+            | CODEC_TYPE_PCM_U32BE_PLANAR
+            | CODEC_TYPE_PCM_U24LE
+            | CODEC_TYPE_PCM_U24LE_PLANAR
+            | CODEC_TYPE_PCM_U24BE
+            | CODEC_TYPE_PCM_U24BE_PLANAR
+            | CODEC_TYPE_PCM_U16LE
+            | CODEC_TYPE_PCM_U16LE_PLANAR
+            | CODEC_TYPE_PCM_U16BE
+            | CODEC_TYPE_PCM_U16BE_PLANAR
+            | CODEC_TYPE_PCM_U8
+            | CODEC_TYPE_PCM_U8_PLANAR
+            | CODEC_TYPE_PCM_F32LE
+            | CODEC_TYPE_PCM_F32LE_PLANAR
+            | CODEC_TYPE_PCM_F32BE
+            | CODEC_TYPE_PCM_F32BE_PLANAR
+            | CODEC_TYPE_PCM_F64LE
+            | CODEC_TYPE_PCM_F64LE_PLANAR
+            | CODEC_TYPE_PCM_F64BE
+            | CODEC_TYPE_PCM_F64BE_PLANAR
+            | CODEC_TYPE_PCM_ALAW
+            | CODEC_TYPE_PCM_MULAW
+    )
+}
+
+fn codec_is_lossy(codec: symphonia::core::codecs::CodecType, format_label: &str) -> bool {
+    use symphonia::core::codecs::*;
+    if matches!(
+        codec,
+        CODEC_TYPE_AAC
+            | CODEC_TYPE_MP1
+            | CODEC_TYPE_MP2
+            | CODEC_TYPE_MP3
+            | CODEC_TYPE_VORBIS
+            | CODEC_TYPE_OPUS
+    ) {
+        return true;
+    }
+    if matches!(codec, CODEC_TYPE_ALAC | CODEC_TYPE_FLAC) || pcm_codec(codec) {
+        return false;
+    }
+    matches!(format_label, "mp3" | "ogg" | "aac")
+}
+
+fn read_with_symphonia(
+    data: &[u8],
+    extension: &str,
+    format_label: &'static str,
+) -> Result<Decoded, DspError> {
+    use symphonia::core::audio::SampleBuffer;
+    use symphonia::core::codecs::DecoderOptions;
+    use symphonia::core::errors::Error as SymphoniaError;
+
+    let probed = probe_symphonia(data, extension, format_label)?;
     let mut format = probed.format;
     let track = format.default_track().ok_or_else(|| {
         DspError::UnsupportedFormat(format!("{format_label} file has no audio track"))
     })?;
+    let codec = codec_name(track.codec_params.codec);
+    let lossy = codec_is_lossy(track.codec_params.codec, format_label);
     let track_id = track.id;
     // MP4/AAC often omits codec_params.channels. The decoded buffer is the
     // source of truth; a header count is kept only when it matches that.
@@ -269,6 +508,8 @@ fn read_with_symphonia(
         channels,
         interleaved,
         format: format_label,
+        codec,
+        lossy,
     })
 }
 
@@ -277,6 +518,8 @@ struct Raw {
     channels: usize,
     interleaved: Vec<f64>,
     format: &'static str,
+    codec: String,
+    lossy: bool,
 }
 
 fn deinterleave(raw: Raw) -> Result<Decoded, DspError> {
@@ -308,6 +551,8 @@ fn deinterleave(raw: Raw) -> Result<Decoded, DspError> {
         mono_promoted: mono,
         channels_truncated: truncated,
         format: raw.format.to_string(),
+        codec: raw.codec,
+        lossy: raw.lossy,
     })
 }
 
@@ -337,6 +582,8 @@ fn read_wav(path: &Path) -> Result<Decoded, DspError> {
         channels,
         interleaved,
         format: "wav",
+        codec: "pcm".into(),
+        lossy: false,
     })
 }
 
@@ -356,6 +603,8 @@ fn read_flac(path: &Path) -> Result<Decoded, DspError> {
         channels,
         interleaved,
         format: "flac",
+        codec: "flac".into(),
+        lossy: false,
     })
 }
 
@@ -450,6 +699,8 @@ fn read_aiff(data: &[u8]) -> Result<Decoded, DspError> {
         channels: channels_us,
         interleaved,
         format: "aiff",
+        codec: "pcm".into(),
+        lossy: false,
     })
 }
 
@@ -523,6 +774,8 @@ mod tests {
         }
         let decoded = decode_file(&path).unwrap();
         assert_eq!(decoded.format, "wav");
+        assert!(!decoded.lossy);
+        assert_eq!(decoded.codec, "pcm");
         assert!(decoded.mono_promoted);
         assert_eq!(decoded.sample_rate, 48_000);
         assert!((decoded.left[0] - 0.5).abs() < 1e-4);
@@ -652,27 +905,27 @@ mod tests {
         let caf = dir.join("tone.caf");
         encode_m4a(&wav, &ogg, &["-c:a", "libvorbis", "-q:a", "4"]);
         encode_m4a(&wav, &caf, &["-f", "caf", "-c:a", "pcm_s16le"]);
-        for (path, magic, format) in [
-            (&ogg, &b"OggS"[..], "ogg"),
-            (&caf, &b"caff"[..], "caf"),
-        ] {
+        for (path, magic, format) in [(&ogg, &b"OggS"[..], "ogg"), (&caf, &b"caff"[..], "caf")] {
             let bytes = std::fs::read(path).unwrap();
             assert_eq!(&bytes[..4], magic, "{}", path.display());
             let decoded = decode_file(path)
                 .unwrap_or_else(|err| panic!("{} failed to decode: {err}", path.display()));
             assert_eq!(decoded.format, format);
+            assert_eq!(decoded.lossy, format == "ogg");
             assert!(decoded.sample_rate >= 8_000, "{}", decoded.sample_rate);
             assert!(decoded.left.len() > 1_000);
             assert!(decoded.left.iter().any(|sample| sample.abs() > 1e-4));
             assert!(decoded.left.iter().all(|sample| sample.is_finite()));
         }
 
-        for path in [&aac, &alac] {
+        for (path, lossy, codec) in [(&aac, true, "aac"), (&alac, false, "alac")] {
             let bytes = std::fs::read(path).unwrap();
             assert_eq!(&bytes[4..8], b"ftyp", "{}", path.display());
             let decoded = decode_file(path)
                 .unwrap_or_else(|err| panic!("{} failed to decode: {err}", path.display()));
             assert_eq!(decoded.format, "m4a");
+            assert_eq!(decoded.lossy, lossy, "{}", path.display());
+            assert_eq!(decoded.codec, codec, "{}", path.display());
             assert!(decoded.sample_rate >= 8_000, "{}", decoded.sample_rate);
             assert!(decoded.left.len() > 1_000);
             assert!(decoded.left.iter().any(|sample| sample.abs() > 1e-4));
@@ -732,11 +985,7 @@ mod tests {
                 path.display()
             );
             let sibilance = &report["stereo"]["sibilance_side_5_7k"];
-            for key in [
-                "sustained_side_db",
-                "side_max_30ms_db",
-                "side_minus_mid_db",
-            ] {
+            for key in ["sustained_side_db", "side_max_30ms_db", "side_minus_mid_db"] {
                 let value = sibilance[key].as_f64();
                 assert!(
                     value.is_some_and(|level| level.is_finite()),
@@ -745,6 +994,103 @@ mod tests {
                 );
             }
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mp3_aac_mp4_and_wave_decode_and_lossy_helpers() {
+        let ffmpeg = std::process::Command::new("ffmpeg")
+            .arg("-version")
+            .output()
+            .expect("ffmpeg is required to build the extra fixtures");
+        assert!(ffmpeg.status.success(), "ffmpeg -version failed");
+
+        assert_eq!(lossy_hint_for_path(Path::new("mix.mp3")), LossyHint::Lossy);
+        assert_eq!(lossy_hint_for_path(Path::new("mix.OGG")), LossyHint::Lossy);
+        assert_eq!(lossy_hint_for_path(Path::new("mix.aac")), LossyHint::Lossy);
+        assert_eq!(
+            lossy_hint_for_path(Path::new("mix.m4a")),
+            LossyHint::ConfirmAfterDecode
+        );
+        assert_eq!(
+            lossy_hint_for_path(Path::new("mix.mp4")),
+            LossyHint::ConfirmAfterDecode
+        );
+        assert_eq!(
+            lossy_hint_for_path(Path::new("mix.wave")),
+            LossyHint::Lossless
+        );
+        assert!(is_supported_audio_extension("MP4"));
+        assert!(is_supported_audio_extension("aac"));
+        assert!(is_supported_audio_extension("wave"));
+        assert!(!is_supported_audio_extension("txt"));
+
+        let dir = env::temp_dir().join(format!("refbench-dsp-extra-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let wav = dir.join("tone.wav");
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 48_000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        {
+            let mut writer = hound::WavWriter::create(&wav, spec).unwrap();
+            for i in 0..24_000 {
+                let sample = (i as f64 * 2.0 * std::f64::consts::PI * 440.0 / 48_000.0).sin();
+                writer.write_sample((sample * 12_000.0) as i16).unwrap();
+            }
+            writer.finalize().unwrap();
+        }
+        let wave = dir.join("tone.wave");
+        std::fs::copy(&wav, &wave).unwrap();
+        let mp3 = dir.join("tone.mp3");
+        let aac = dir.join("tone.aac");
+        let mp4_aac = dir.join("tone-aac.mp4");
+        let mp4_alac = dir.join("tone-alac.mp4");
+        encode_m4a(&wav, &mp3, &["-c:a", "libmp3lame", "-q:a", "4"]);
+        encode_m4a(&wav, &aac, &["-c:a", "aac", "-b:a", "96k", "-f", "adts"]);
+        encode_m4a(&wav, &mp4_aac, &["-c:a", "aac", "-b:a", "96k"]);
+        encode_m4a(&wav, &mp4_alac, &["-c:a", "alac"]);
+
+        let wave_decoded = read_audio(&wave).unwrap();
+        assert_eq!(wave_decoded.format, "wav");
+        assert!(!wave_decoded.lossy);
+
+        for (path, format, codec, lossy) in [
+            (&mp3, "mp3", "mp3", true),
+            (&aac, "aac", "aac", true),
+            (&mp4_aac, "m4a", "aac", true),
+            (&mp4_alac, "m4a", "alac", false),
+        ] {
+            let decoded = decode_file(path)
+                .unwrap_or_else(|err| panic!("{} failed to decode: {err}", path.display()));
+            assert_eq!(decoded.format, format, "{}", path.display());
+            assert_eq!(decoded.codec, codec, "{}", path.display());
+            assert_eq!(decoded.lossy, lossy, "{}", path.display());
+            assert!(decoded.left.len() > 1_000, "{}", path.display());
+            let probe = probe_file(path)
+                .unwrap_or_else(|err| panic!("{} failed to probe: {err}", path.display()));
+            assert_eq!(probe.codec, codec, "{}", path.display());
+            assert_eq!(probe.lossy, lossy, "{}", path.display());
+        }
+
+        let report = crate::analyze_file(&mp3, crate::Detail::Compact, None).unwrap();
+        let notes = report["notes"].as_array().unwrap();
+        assert!(
+            notes
+                .iter()
+                .any(|note| note.as_str() == Some(LOSSY_FORMAT_WARNING)),
+            "missing lossy analysis note: {notes:?}"
+        );
+        let alac_report = crate::analyze_file(&mp4_alac, crate::Detail::Compact, None).unwrap();
+        let alac_notes = alac_report["notes"].as_array().unwrap();
+        assert!(
+            !alac_notes
+                .iter()
+                .any(|note| note.as_str() == Some(LOSSY_FORMAT_WARNING)),
+            "ALAC should not keep the lossy note: {alac_notes:?}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

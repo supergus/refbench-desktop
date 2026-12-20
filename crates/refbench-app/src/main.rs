@@ -27,12 +27,16 @@ fn main() -> eframe::Result<()> {
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
+    let initial_paths: Vec<std::path::PathBuf> = std::env::args_os()
+        .skip(1)
+        .map(std::path::PathBuf::from)
+        .collect();
     eframe::run_native(
         "RefBench",
         options,
-        Box::new(|cc| {
+        Box::new(move |cc| {
             refbench_app::theme::apply(&cc.egui_ctx);
-            Ok(Box::new(app::RefBenchApp::new()))
+            Ok(Box::new(app::RefBenchApp::with_paths(initial_paths)))
         }),
     )
 }

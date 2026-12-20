@@ -5,7 +5,13 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub const GUI_AUDIO_EXTENSIONS: &[&str] = &["wav", "aif", "aiff", "flac"];
+pub const LOSSLESS_AUDIO_EXTENSIONS: &[&str] = &["wav", "wave", "aif", "aiff", "flac", "caf"];
+pub const ALL_AUDIO_EXTENSIONS: &[&str] = &[
+    "wav", "wave", "aif", "aiff", "flac", "caf", "mp3", "m4a", "mp4", "aac", "ogg",
+];
+pub const GUI_AUDIO_EXTENSIONS: &[&str] = ALL_AUDIO_EXTENSIONS;
+pub const LOSSY_FORMAT_WARNING: &str = "Lossy format selected — measurements may differ from a lossless WAV/AIFF/FLAC bounce (especially high frequencies and true peak). Analysis still runs normally.";
+pub const MAYBE_LOSSY_CONTAINER_NOTE: &str = "M4A/MP4 selected — RefBench will confirm whether the codec is AAC (lossy) or ALAC (lossless) after decoding. Analysis still runs normally.";
 const MIX_TOKENS: &[(&str, u8)] = &[
     ("mix", 5),
     ("master", 4),
@@ -34,7 +40,10 @@ impl SessionFiles {
     pub fn apply_paths(&mut self, paths: &[PathBuf]) -> Result<(), String> {
         let expanded = expand_dropped_paths(paths)?;
         if expanded.audio.is_empty() {
-            return Err("drop WAV, AIFF, or FLAC files, or a folder that contains them".into());
+            return Err(
+                "drop WAV, AIFF, FLAC, CAF, MP3, M4A, MP4, AAC, or OGG files, or a folder that contains them"
+                    .into(),
+            );
         }
         if expanded.audio.len() == 1 && expanded.folder_name.is_none() {
             self.assign_single(&expanded.audio[0]);
@@ -42,10 +51,8 @@ impl SessionFiles {
             self.assign_many(&expanded.audio);
         }
         if self.title_is_auto || self.project_title.trim().is_empty() {
-            self.project_title = default_project_title(
-                expanded.folder_name.as_deref(),
-                self.main_mix.as_deref(),
-            );
+            self.project_title =
+                default_project_title(expanded.folder_name.as_deref(), self.main_mix.as_deref());
             self.title_is_auto = true;
         }
         Ok(())
@@ -149,13 +156,65 @@ pub struct ExpandedDrop {
 }
 
 pub fn is_gui_audio_path(path: &Path) -> bool {
-    matches!(
-        path.extension()
-            .and_then(|ext| ext.to_str())
-            .map(|ext| ext.to_ascii_lowercase())
-            .as_deref(),
-        Some("wav" | "aif" | "aiff" | "flac")
-    )
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            GUI_AUDIO_EXTENSIONS
+                .iter()
+                .any(|allowed| ext.eq_ignore_ascii_case(allowed))
+        })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LossySelection {
+    None,
+    Lossy,
+    ConfirmAfterDecode,
+}
+
+pub fn extension_lossy_selection(path: &Path) -> LossySelection {
+    match path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("mp3" | "ogg" | "aac") => LossySelection::Lossy,
+        Some("m4a" | "mp4") => LossySelection::ConfirmAfterDecode,
+        _ => LossySelection::None,
+    }
+}
+
+/// Immediate warning or container note for the current mix and stems.
+/// `confirmed` maps a path to the decoded lossy flag when a probe has finished.
+pub fn session_lossy_notice(
+    files: &SessionFiles,
+    confirmed: &std::collections::HashMap<PathBuf, bool>,
+) -> Option<&'static str> {
+    let mut saw_unconfirmed_container = false;
+    let mut paths = Vec::new();
+    if let Some(mix) = &files.main_mix {
+        paths.push(mix);
+    }
+    paths.extend(files.stems.iter());
+    for path in paths {
+        if let Some(lossy) = confirmed.get(path) {
+            if *lossy {
+                return Some(LOSSY_FORMAT_WARNING);
+            }
+            continue;
+        }
+        match extension_lossy_selection(path) {
+            LossySelection::Lossy => return Some(LOSSY_FORMAT_WARNING),
+            LossySelection::ConfirmAfterDecode => saw_unconfirmed_container = true,
+            LossySelection::None => {}
+        }
+    }
+    if saw_unconfirmed_container {
+        Some(MAYBE_LOSSY_CONTAINER_NOTE)
+    } else {
+        None
+    }
 }
 
 pub fn scan_folder(dir: &Path) -> Result<Vec<PathBuf>, String> {
@@ -290,6 +349,8 @@ mod tests {
         let dir = temp_dir();
         touch(&dir, "Drums.wav");
         touch(&dir, "Bass.FLAC");
+        touch(&dir, "Vox.mp3");
+        touch(&dir, "Keys.mp4");
         touch(&dir, "notes.txt");
         touch(&dir, "bounce.refbench.json");
         touch(&dir, ".DS_Store");
@@ -301,7 +362,15 @@ mod tests {
             .iter()
             .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
             .collect();
-        assert_eq!(names, vec!["Bass.FLAC".to_string(), "Drums.wav".to_string()]);
+        assert_eq!(
+            names,
+            vec![
+                "Bass.FLAC".to_string(),
+                "Drums.wav".to_string(),
+                "Keys.mp4".to_string(),
+                "Vox.mp3".to_string()
+            ]
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -321,6 +390,47 @@ mod tests {
         assert_eq!(detect_main_mix_index(&files), Some(1));
         let untitled = vec![PathBuf::from("a.wav"), PathBuf::from("b.wav")];
         assert_eq!(detect_main_mix_index(&untitled), None);
+    }
+
+    #[test]
+    fn gui_audio_paths_include_lossy_and_wave_extensions() {
+        for name in [
+            "mix.wav", "mix.WAVE", "mix.aif", "mix.aiff", "mix.flac", "mix.caf", "mix.mp3",
+            "mix.m4a", "mix.mp4", "mix.aac", "mix.ogg",
+        ] {
+            assert!(is_gui_audio_path(Path::new(name)), "{name}");
+        }
+        assert!(!is_gui_audio_path(Path::new("notes.txt")));
+        assert_eq!(
+            extension_lossy_selection(Path::new("bounce.mp3")),
+            LossySelection::Lossy
+        );
+        assert_eq!(
+            extension_lossy_selection(Path::new("bounce.mp4")),
+            LossySelection::ConfirmAfterDecode
+        );
+        let mut session = SessionFiles::new();
+        session.set_main_mix(PathBuf::from("/tmp/bounce.mp3"));
+        let confirmed = std::collections::HashMap::new();
+        assert_eq!(
+            session_lossy_notice(&session, &confirmed),
+            Some(LOSSY_FORMAT_WARNING)
+        );
+        session.clear();
+        session.set_main_mix(PathBuf::from("/tmp/bounce.m4a"));
+        assert_eq!(
+            session_lossy_notice(&session, &confirmed),
+            Some(MAYBE_LOSSY_CONTAINER_NOTE)
+        );
+        let mut alac = std::collections::HashMap::new();
+        alac.insert(PathBuf::from("/tmp/bounce.m4a"), false);
+        assert_eq!(session_lossy_notice(&session, &alac), None);
+        let mut aac = std::collections::HashMap::new();
+        aac.insert(PathBuf::from("/tmp/bounce.m4a"), true);
+        assert_eq!(
+            session_lossy_notice(&session, &aac),
+            Some(LOSSY_FORMAT_WARNING)
+        );
     }
 
     #[test]

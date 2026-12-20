@@ -139,6 +139,7 @@ pub(crate) fn prepare_file(
             channels_in: decoded.channels_in,
             mono_promoted: decoded.mono_promoted,
             channels_truncated: decoded.channels_truncated,
+            lossy: decoded.lossy,
         },
     )
 }
@@ -255,6 +256,7 @@ pub(crate) fn prepare_interleaved(
             channels_in: channels,
             mono_promoted: channels == 1,
             channels_truncated: channels > 2,
+            lossy: false,
         },
     )
 }
@@ -351,6 +353,7 @@ pub(crate) fn prepare_stereo(
             channels_in: 2,
             mono_promoted: false,
             channels_truncated: false,
+            lossy: false,
         },
     )
 }
@@ -369,6 +372,7 @@ struct Source {
     channels_in: usize,
     mono_promoted: bool,
     channels_truncated: bool,
+    lossy: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -479,6 +483,9 @@ fn report(
     }
     if source.channels_truncated {
         notes.push("Only the first two channels were analyzed.".to_string());
+    }
+    if source.lossy {
+        notes.push(crate::audio::LOSSY_FORMAT_WARNING.to_string());
     }
     if digital_silence {
         notes.push("Digital silence: loudness and spectrum are not reported.".to_string());
@@ -969,7 +976,12 @@ struct NearCeiling {
     per_min_0_1: f64,
 }
 
-fn near_ceiling_density(left: &[f64], right: &[f64], sample_peak: f64, duration_s: f64) -> NearCeiling {
+fn near_ceiling_density(
+    left: &[f64],
+    right: &[f64],
+    sample_peak: f64,
+    duration_s: f64,
+) -> NearCeiling {
     let n = (left.len() + right.len()) as f64;
     if sample_peak <= 0.0 || n <= 0.0 {
         return NearCeiling {
@@ -1440,9 +1452,7 @@ mod tests {
             Some(&mask),
         )
         .unwrap();
-        let own_peak = band_db(&own)
-            .into_iter()
-            .fold(f64::NEG_INFINITY, f64::max);
+        let own_peak = band_db(&own).into_iter().fold(f64::NEG_INFINITY, f64::max);
         let shared_peak = band_db(&shared)
             .into_iter()
             .fold(f64::NEG_INFINITY, f64::max);
@@ -1451,15 +1461,9 @@ mod tests {
             "own gate {own_peak} should inflate sparse stem vs bounce mask {shared_peak}"
         );
         // Standalone analysis still uses its own gate when no mask is supplied.
-        let standalone = analyze_stereo_with_mask(
-            &stem_l,
-            &stem_r,
-            48_000,
-            Detail::Compact,
-            Some(0.0),
-            None,
-        )
-        .unwrap();
+        let standalone =
+            analyze_stereo_with_mask(&stem_l, &stem_r, 48_000, Detail::Compact, Some(0.0), None)
+                .unwrap();
         assert_eq!(
             standalone["spectrum"]["third_octave_db"],
             own["spectrum"]["third_octave_db"]
@@ -1539,8 +1543,12 @@ mod tests {
             right[i] = 0.99;
         }
         let doc = analyze_stereo(&left, &right, 48_000, Detail::Compact, None).unwrap();
-        let count_01 = doc["loudness"]["near_ceiling_0_01db_count"].as_u64().unwrap();
-        let count_1 = doc["loudness"]["near_ceiling_0_1db_count"].as_u64().unwrap();
+        let count_01 = doc["loudness"]["near_ceiling_0_01db_count"]
+            .as_u64()
+            .unwrap();
+        let count_1 = doc["loudness"]["near_ceiling_0_1db_count"]
+            .as_u64()
+            .unwrap();
         assert!(count_01 >= 900, "clipped plateau count {count_01}");
         assert!(count_1 >= count_01);
         let pct = doc["loudness"]["near_ceiling_0_01db_pct"].as_f64().unwrap();
@@ -1619,7 +1627,10 @@ mod tests {
             ),
         }
         assert_eq!(
-            dual["stereo"]["mono_fold_loss_db"].as_array().unwrap().len(),
+            dual["stereo"]["mono_fold_loss_db"]
+                .as_array()
+                .unwrap()
+                .len(),
             31
         );
     }
@@ -1647,7 +1658,8 @@ mod tests {
             verse_l[i] = body + air;
             verse_r[i] = body - air;
         }
-        let lifted = analyze_stereo(&verse_l, &verse_r, 48_000, Detail::Compact, Some(0.0)).unwrap();
+        let lifted =
+            analyze_stereo(&verse_l, &verse_r, 48_000, Detail::Compact, Some(0.0)).unwrap();
         let flat = analyze_stereo(&flat_l, &flat_l, 48_000, Detail::Compact, Some(0.0)).unwrap();
         let lift = lifted["loudness"]["section_contrast"]["peak_vs_body_lufs"]
             .as_f64()
@@ -1695,7 +1707,8 @@ mod tests {
         for i in (0..n).step_by(4_800) {
             clicks[i] = 0.8;
         }
-        let click_doc = analyze_stereo(&clicks, &clicks, 48_000, Detail::Compact, Some(0.0)).unwrap();
+        let click_doc =
+            analyze_stereo(&clicks, &clicks, 48_000, Detail::Compact, Some(0.0)).unwrap();
         let click_crest = click_doc["loudness"]["band_crest_db"]["mid_500_2000"]
             .as_f64()
             .unwrap();
@@ -1720,8 +1733,12 @@ mod tests {
         }
         let hats = analyze_stereo(&hat_l, &hat_l, 48_000, Detail::Compact, Some(0.0)).unwrap();
         let fizz = analyze_stereo(&fizz_l, &fizz_l, 48_000, Detail::Compact, Some(0.0)).unwrap();
-        let hat_b = hats["spectrum"]["air_burstiness_12_20k_db"].as_f64().unwrap();
-        let fizz_b = fizz["spectrum"]["air_burstiness_12_20k_db"].as_f64().unwrap();
+        let hat_b = hats["spectrum"]["air_burstiness_12_20k_db"]
+            .as_f64()
+            .unwrap();
+        let fizz_b = fizz["spectrum"]["air_burstiness_12_20k_db"]
+            .as_f64()
+            .unwrap();
         assert!(
             hat_b > fizz_b + 6.0,
             "hat burstiness {hat_b} vs fizz {fizz_b}"

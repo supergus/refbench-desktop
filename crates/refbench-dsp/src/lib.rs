@@ -17,8 +17,8 @@ mod error;
 mod loudness;
 mod pipeline;
 mod resample;
-mod stereo;
 mod stem_integrity;
+mod stereo;
 mod stft;
 mod tier2;
 mod tier3;
@@ -31,15 +31,18 @@ pub use analyze::{
     analyze_stereo_with_mask, analyze_stereo_with_options, kept_frame_mask_file,
     kept_frame_mask_interleaved, kept_frame_mask_stereo, AnalyzeOptions, Detail,
 };
-pub use audio::decode_file;
+pub use audio::{
+    decode_file, is_supported_audio_extension, lossy_hint_for_path, probe_file, read_audio,
+    AudioProbe, Decoded, LossyHint, LOSSY_FORMAT_WARNING,
+};
 pub use context::{AnalysisContext, CachedStft};
 pub use error::DspError;
-pub use stem_integrity::{
-    analyze_stem_integrity, decode_buffer, AudioBuffer, MissingBand, StemFlag, StemIntegrityReport,
-};
 pub use pipeline::{
     track_vector_schema, AnalysisPipeline, DspModule, LoudnessModule, SpectrumModule, StereoModule,
     CORE_MODULE_IDS,
+};
+pub use stem_integrity::{
+    analyze_stem_integrity, decode_buffer, AudioBuffer, MissingBand, StemFlag, StemIntegrityReport,
 };
 pub use stft::StftPower;
 pub use vector::TrackVector;

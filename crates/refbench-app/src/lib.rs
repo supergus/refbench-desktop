@@ -9,8 +9,10 @@ pub mod job_state;
 pub mod theme;
 
 pub use drop::{
-    default_project_title, detect_main_mix_index, expand_dropped_paths, is_gui_audio_path,
-    scan_folder, SessionFiles,
+    default_project_title, detect_main_mix_index, expand_dropped_paths, extension_lossy_selection,
+    is_gui_audio_path, scan_folder, session_lossy_notice, LossySelection, SessionFiles,
+    ALL_AUDIO_EXTENSIONS, GUI_AUDIO_EXTENSIONS, LOSSLESS_AUDIO_EXTENSIONS, LOSSY_FORMAT_WARNING,
+    MAYBE_LOSSY_CONTAINER_NOTE,
 };
 pub use icon::{decode_app_icon, DecodedIcon};
 pub use job_state::{
