@@ -55,9 +55,9 @@ const SIGNED_OUT_REFERENCE_HINT: &str =
     "Sign in to browse reference bundles and tracks, or let your agent pick later.";
 const PROJECT_LABELS: [&str; 2] = ["Project Title", "Revision Label"];
 const SECTION_CARD_WIDTH: f32 = 616.0;
-const SECTION_HEADING_TOP_SPACE: f32 = 21.0;
+const SECTION_HEADING_TOP_SPACE: f32 = 31.0;
 const SECTION_HEADING_CARD_GAP: f32 = 7.0;
-const PROJECT_FIELDS_TOP_SPACE: f32 = 26.0;
+const PROJECT_FIELDS_TOP_SPACE: f32 = 40.0;
 const REVISION_CHECKBOX_GAP: f32 = 12.0;
 const SECTION_CARD_RADIUS: f32 = 8.0;
 const DEFAULT_ITEM_SPACING_Y: f32 = 8.0;
@@ -930,10 +930,7 @@ impl RefBenchApp {
                     if ui.button("Cancel").clicked() {
                         self.cancel_login();
                     }
-                } else if ui
-                    .add_enabled(!self.busy(), egui::Button::new("Sign In"))
-                    .clicked()
-                {
+                } else if primary_cta_button(ui, "Sign In", !self.busy()).clicked() {
                     self.start_login(ctx);
                 }
                 ui.label(
@@ -1554,12 +1551,12 @@ fn muted_hint(text: &'static str) -> RichText {
 fn toggle_button(ui: &mut egui::Ui, label: &str, selected: bool, enabled: bool) -> egui::Response {
     ui.scope(|ui| {
         if selected && enabled {
-            theme::apply_cobalt_button_visuals(ui.visuals_mut());
+            theme::apply_sky_button_visuals(ui.visuals_mut());
         }
         let text = RichText::new(label)
             .size(DETAIL_FONT_SIZE)
             .color(if selected && enabled {
-                theme::COBALT_TEXT
+                theme::SKY_TEXT
             } else if enabled {
                 theme::TEXT
             } else {
@@ -1573,10 +1570,10 @@ fn toggle_button(ui: &mut egui::Ui, label: &str, selected: bool, enabled: bool) 
 fn primary_cta_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
     ui.scope(|ui| {
         if enabled {
-            theme::apply_cobalt_button_visuals(ui.visuals_mut());
+            theme::apply_sky_button_visuals(ui.visuals_mut());
             ui.add(egui::Button::new(
                 RichText::new(label)
-                    .color(theme::COBALT_TEXT)
+                    .color(theme::SKY_TEXT)
                     .size(theme::BUTTON_FONT_SIZE),
             ))
         } else {
@@ -1765,6 +1762,24 @@ mod tests {
             )),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn section_spacing_adds_the_v1_0_7_vertical_gaps() {
+        assert_eq!(SECTION_HEADING_TOP_SPACE, 31.0);
+        assert_eq!(PROJECT_FIELDS_TOP_SPACE, 40.0);
+        assert_eq!(SECTION_HEADING_TOP_SPACE - 21.0, 10.0);
+        assert_eq!(PROJECT_FIELDS_TOP_SPACE - 26.0, 14.0);
+    }
+
+    #[test]
+    fn disabled_primary_cta_fill_stays_distinct_from_enabled_sky() {
+        assert_ne!(theme::CTA_DISABLED_FILL, theme::SKY);
+        assert_ne!(theme::CTA_DISABLED_FILL, theme::SKY_HOVER);
+        assert_ne!(theme::CTA_DISABLED_FILL, theme::SKY_ACTIVE);
+        assert_ne!(theme::CTA_DISABLED_TEXT, theme::SKY_TEXT);
+        assert_eq!(theme::CTA_DISABLED_FILL, Color32::from_rgb(0x1E, 0x3A, 0x5F));
+        assert_eq!(theme::CTA_DISABLED_TEXT, Color32::from_rgb(0x94, 0xA3, 0xB8));
     }
 
     #[test]

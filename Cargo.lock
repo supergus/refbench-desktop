@@ -2638,7 +2638,7 @@ dependencies = [
 
 [[package]]
 name = "refbench-app"
-version = "1.0.6"
+version = "1.0.7"
 dependencies = [
  "ab_glyph",
  "ab_glyph_rasterizer",
