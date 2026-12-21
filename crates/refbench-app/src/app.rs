@@ -1595,29 +1595,40 @@ fn primary_cta_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Re
     .inner
 }
 
-fn plan_chip(ui: &mut egui::Ui, label: &str) {
-    egui::Frame::none()
-        .fill(Color32::from_rgba_unmultiplied(0xD4, 0xA0, 0x5A, 26))
-        .stroke(egui::Stroke::new(
-            1.0,
-            Color32::from_rgba_unmultiplied(0xD4, 0xA0, 0x5A, 115),
-        ))
-        .rounding(egui::Rounding::same(theme::CHIP_CORNER_RADIUS))
-        .inner_margin(egui::Margin::symmetric(
-            theme::PLAN_CHIP_PAD_X,
-            theme::PLAN_CHIP_PAD_Y,
-        ))
-        .show(ui, |ui| {
-            ui.set_min_width(theme::PLAN_CHIP_MIN_WIDTH);
-            ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
-                ui.label(
-                    RichText::new(label)
-                        .color(theme::AMBER)
-                        .size(theme::PLAN_CHIP_FONT_SIZE)
-                        .strong(),
-                );
-            });
-        });
+fn plan_chip(ui: &mut egui::Ui, label: &str) -> egui::Response {
+    ui.scope(|ui| {
+        let fill = Color32::from_rgba_unmultiplied(0xD4, 0xA0, 0x5A, 26);
+        let stroke = egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(0xD4, 0xA0, 0x5A, 115));
+        let text = egui::Stroke::new(1.0, theme::AMBER);
+        let rounding = egui::Rounding::same(theme::CHIP_CORNER_RADIUS);
+        let visuals = ui.visuals_mut();
+        for widget in [
+            &mut visuals.widgets.inactive,
+            &mut visuals.widgets.hovered,
+            &mut visuals.widgets.active,
+        ] {
+            widget.bg_fill = fill;
+            widget.weak_bg_fill = fill;
+            widget.bg_stroke = stroke;
+            widget.fg_stroke = text;
+            widget.rounding = rounding;
+            widget.expansion = 0.0;
+        }
+        ui.spacing_mut().button_padding =
+            egui::vec2(theme::PLAN_CHIP_PAD_X, theme::PLAN_CHIP_PAD_Y);
+        ui.add(
+            egui::Button::new(
+                RichText::new(label)
+                    .color(theme::AMBER)
+                    .size(theme::PLAN_CHIP_FONT_SIZE)
+                    .strong(),
+            )
+            .rounding(rounding)
+            .min_size(egui::vec2(theme::PLAN_CHIP_MIN_WIDTH, 24.0))
+            .sense(Sense::hover()),
+        )
+    })
+    .inner
 }
 
 fn sign_out_chip(ui: &mut egui::Ui) -> egui::Response {
@@ -1740,4 +1751,128 @@ fn metric(ui: &mut egui::Ui, label: &str, value: Option<f64>, unit: &str) {
         Some(value) => ui.label(format!("{value:.2} {unit}")),
         None => ui.label("n/a"),
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn header_row_input() -> egui::RawInput {
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 80.0),
+            )),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn plan_chip_stays_a_compact_pill_in_the_right_to_left_header() {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+
+        let mut chip_rect = egui::Rect::NOTHING;
+        let mut email_rect = egui::Rect::NOTHING;
+        let email = "mixer@example.com";
+
+        let _ = ctx.run(header_row_input(), |ctx| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::none())
+                .show(ctx, |ui| {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(800.0, 40.0),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.label(
+                                RichText::new("RefBench")
+                                    .font(theme::title_font())
+                                    .color(theme::TEXT),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    chip_rect = plan_chip(ui, "Pro").rect;
+                                    email_rect = ui
+                                        .label(
+                                            RichText::new(email)
+                                                .color(theme::HEADER_EMAIL)
+                                                .size(DETAIL_FONT_SIZE),
+                                        )
+                                        .rect;
+                                },
+                            );
+                        },
+                    );
+                });
+        });
+
+        let chip_width = chip_rect.width();
+        let chip_height = chip_rect.height();
+        assert!(
+            (50.0..=90.0).contains(&chip_width),
+            "Pro chip width {chip_width} should stay a compact pill"
+        );
+        assert!(
+            (24.0..=30.0).contains(&chip_height),
+            "Pro chip height {chip_height} should stay near the 24 px pill"
+        );
+        assert!(
+            chip_width > chip_height,
+            "Pro chip {chip_width}×{chip_height} must stay wider than it is tall"
+        );
+        assert!(
+            chip_width < 200.0,
+            "Pro chip width {chip_width} must not expand across the 800 px header row"
+        );
+        assert!(
+            email_rect.min.x >= 200.0,
+            "email label min.x {} overlapped the RefBench logo (x < 200)",
+            email_rect.min.x
+        );
+        assert!(
+            email_rect.max.x <= chip_rect.min.x + 0.5,
+            "email should sit on the right side next to the plan chip"
+        );
+        assert!(
+            chip_rect.min.x > email_rect.max.x,
+            "plan chip should sit to the right of the email in the header row"
+        );
+    }
+
+    #[test]
+    fn commercial_plan_chip_expands_with_padding_without_claiming_the_row() {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+
+        let mut pro_width = 0.0;
+        let mut commercial_rect = egui::Rect::NOTHING;
+
+        let _ = ctx.run(header_row_input(), |ctx| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::none())
+                .show(ctx, |ui| {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(800.0, 40.0),
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            commercial_rect = plan_chip(ui, "Commercial / OEM").rect;
+                            pro_width = plan_chip(ui, "Pro").rect.width();
+                        },
+                    );
+                });
+        });
+
+        assert!(
+            commercial_rect.width() > pro_width,
+            "Commercial / OEM chip width {} should expand past Pro width {pro_width}",
+            commercial_rect.width()
+        );
+        assert!(
+            commercial_rect.width() < 400.0,
+            "Commercial / OEM chip width {} must not claim the remaining header row",
+            commercial_rect.width()
+        );
+        assert!(commercial_rect.width() > commercial_rect.height());
+    }
 }
