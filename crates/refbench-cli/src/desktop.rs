@@ -128,6 +128,7 @@ mod tests {
             oauth_client_id: None,
             oauth_redirect_uri: None,
             email: None,
+            plan: None,
             auto_sync: None,
             aac_check: false,
             save_local_copy: true,

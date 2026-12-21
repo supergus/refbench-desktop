@@ -18,6 +18,8 @@ pub struct FileConfig {
     pub oauth_client_id: Option<String>,
     pub oauth_redirect_uri: Option<String>,
     pub email: Option<String>,
+    /// Last known `/v1/auth/me` plan. Cleared on logout.
+    pub plan: Option<String>,
     pub auto_sync: Option<bool>,
     pub aac_check: Option<bool>,
     /// GUI: write `.refbench.json` next to the audio. Omitted means true.
@@ -37,6 +39,8 @@ pub struct Config {
     pub oauth_client_id: Option<String>,
     pub oauth_redirect_uri: Option<String>,
     pub email: Option<String>,
+    /// Last known account plan (`free`, `core`, `pro`, `commercial`).
+    pub plan: Option<String>,
     /// Raw `auto_sync` from the config file. `None` means the key was omitted.
     pub auto_sync: Option<bool>,
     /// Opt-in local AAC-256 true-peak check. Default off when omitted.
@@ -89,6 +93,7 @@ pub fn save_oauth(
     redirect_uri: Option<&str>,
     mcp_url: &str,
     email: Option<&str>,
+    plan: Option<&str>,
 ) -> Result<Config, String> {
     let path = config_path();
     let mut file = read_file(&path);
@@ -103,8 +108,27 @@ pub fn save_oauth(
     if let Some(value) = email {
         file.email = Some(value.to_string());
     }
+    file.plan = plan
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
     write_file(&path, &file)?;
     Ok(load())
+}
+
+/// Persist the last known account plan without touching credentials.
+pub fn save_plan(plan: Option<&str>) -> Result<Config, String> {
+    save_plan_at(&config_path(), plan)
+}
+
+pub fn save_plan_at(path: &Path, plan: Option<&str>) -> Result<Config, String> {
+    let mut file = read_file(path);
+    file.plan = plan
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    write_file(path, &file)?;
+    Ok(resolve(path.to_path_buf(), read_file(path)))
 }
 
 pub fn save_tokens(
@@ -130,6 +154,7 @@ pub fn clear_oauth() -> Result<Config, String> {
     file.oauth_refresh_token = None;
     file.oauth_expires_at = None;
     file.email = None;
+    file.plan = None;
     write_file(&path, &file)?;
     Ok(load())
 }
@@ -186,6 +211,7 @@ fn parse_config_lines(text: &str) -> FileConfig {
             "oauth_client_id" => file.oauth_client_id = Some(value),
             "oauth_redirect_uri" => file.oauth_redirect_uri = Some(value),
             "email" => file.email = Some(value),
+            "plan" => file.plan = Some(value),
             "auto_sync" => file.auto_sync = Some(parse_bool(&value)),
             "aac_check" => file.aac_check = Some(parse_bool(&value)),
             "save_local_copy" => file.save_local_copy = Some(parse_bool(&value)),
@@ -227,6 +253,7 @@ pub fn format_config(file: &FileConfig) -> String {
         file.oauth_redirect_uri.as_deref(),
     );
     push_quoted(&mut text, "email", file.email.as_deref());
+    push_quoted(&mut text, "plan", file.plan.as_deref());
     if let Some(flag) = file.auto_sync {
         text.push_str(&format!("auto_sync = {flag}\n"));
     }
@@ -290,6 +317,7 @@ fn resolve(path: PathBuf, file: FileConfig) -> Config {
         oauth_client_id: file.oauth_client_id.filter(|value| !value.is_empty()),
         oauth_redirect_uri: file.oauth_redirect_uri.filter(|value| !value.is_empty()),
         email: file.email.filter(|value| !value.is_empty()),
+        plan: file.plan.filter(|value| !value.is_empty()),
         auto_sync: file.auto_sync,
         aac_check: file.aac_check.unwrap_or(false),
         save_local_copy: file.save_local_copy.unwrap_or(true),
@@ -361,19 +389,21 @@ pub fn describe(config: &Config) -> String {
         "missing"
     };
     let email = config.email.as_deref().unwrap_or("none");
+    let plan = config.plan.as_deref().unwrap_or("none");
     let auto_sync = match config.auto_sync {
         Some(true) => "true",
         Some(false) => "false",
         None => "unset",
     };
     format!(
-        "api_url: {}\nmcp_url: {}\napi_key_path: {}\napi_key: {}\noauth: {}\nemail: {}\nauto_sync: {}\naac_check: {}\nsave_local_copy: {}\nsync_analysis: {}\n",
+        "api_url: {}\nmcp_url: {}\napi_key_path: {}\napi_key: {}\noauth: {}\nemail: {}\nplan: {}\nauto_sync: {}\naac_check: {}\nsave_local_copy: {}\nsync_analysis: {}\n",
         config.api_url,
         config.mcp_url,
         config.path.display(),
         key,
         oauth,
         email,
+        plan,
         auto_sync,
         config.aac_check,
         config.save_local_copy,
@@ -442,6 +472,7 @@ mod tests {
             oauth_client_id: Some("rbcli_example".into()),
             oauth_redirect_uri: Some("http://127.0.0.1:9876/callback".into()),
             email: Some("mixer@example.com".into()),
+            plan: Some("pro".into()),
             auto_sync: Some(true),
             aac_check: Some(false),
             save_local_copy: Some(true),
@@ -454,6 +485,7 @@ mod tests {
         assert!(text.contains("aac_check = false"));
         assert!(text.contains("save_local_copy = true"));
         assert!(text.contains("sync_analysis = false"));
+        assert!(text.contains("plan = \"pro\""));
         let parsed = parse_config(&text);
         assert_eq!(parsed, original);
         let legacy =
@@ -463,6 +495,33 @@ mod tests {
         assert!(legacy.aac_check.is_none());
         assert!(legacy.save_local_copy.is_none());
         assert!(legacy.sync_analysis.is_none());
+        assert!(legacy.plan.is_none());
+    }
+
+    #[test]
+    fn save_plan_round_trip_preserves_credentials_and_clears_blank() {
+        let dir = std::env::temp_dir().join(format!(
+            "refbench-plan-cache-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(
+            &path,
+            "oauth_access_token = \"rbo_access\"\nemail = \"mixer@example.com\"\n",
+        )
+        .unwrap();
+        let saved = super::save_plan_at(&path, Some(" Core ")).unwrap();
+        assert_eq!(saved.plan.as_deref(), Some("Core"));
+        assert_eq!(saved.oauth_access_token.as_deref(), Some("rbo_access"));
+        assert_eq!(saved.email.as_deref(), Some("mixer@example.com"));
+        let cleared = super::save_plan_at(&path, Some("")).unwrap();
+        assert!(cleared.plan.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

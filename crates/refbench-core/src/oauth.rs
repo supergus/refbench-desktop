@@ -113,7 +113,14 @@ pub fn login_with(options: LoginOptions) -> Result<Config, String> {
         &code,
         &pkce.verifier,
     )?;
-    let email = fetch_email(&current.api_url, &tokens.access_token).ok();
+    let me = fetch_auth_me(&current.api_url, &tokens.access_token).ok();
+    let email = me.as_ref().and_then(|value| {
+        value
+            .get("email")
+            .and_then(|item| item.as_str())
+            .map(str::to_string)
+    });
+    let plan = me.as_ref().and_then(plan_from_auth_me);
     config::save_oauth(
         &tokens.access_token,
         tokens.refresh_token.as_deref(),
@@ -122,6 +129,7 @@ pub fn login_with(options: LoginOptions) -> Result<Config, String> {
         Some(&redirect_uri),
         &current.mcp_url,
         email.as_deref(),
+        plan.as_deref(),
     )
 }
 
@@ -336,18 +344,27 @@ fn refresh_tokens(mcp_url: &str, client_id: &str, refresh_token: &str) -> Result
     token_set_from_response(&value, Utc::now().timestamp())
 }
 
-fn fetch_email(api_url: &str, access_token: &str) -> Result<String, String> {
+fn fetch_auth_me(api_url: &str, access_token: &str) -> Result<Value, String> {
     let url = format!("{}/v1/auth/me", api_url.trim_end_matches('/'));
     let response = ureq::get(&url)
         .set("Authorization", &format!("Bearer {access_token}"))
         .set("Accept", "application/json")
         .call();
-    let value = read_json(response, "auth/me")?;
-    value
-        .get("email")
-        .and_then(|item| item.as_str())
-        .map(str::to_string)
-        .ok_or_else(|| "auth/me did not return email".to_string())
+    read_json(response, "auth/me")
+}
+
+fn plan_from_auth_me(value: &Value) -> Option<String> {
+    for key in ["plan", "tier"] {
+        if let Some(plan) = value
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+        {
+            return Some(plan.to_string());
+        }
+    }
+    None
 }
 
 fn wait_for_callback(

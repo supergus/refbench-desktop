@@ -300,6 +300,9 @@ mod tests {
         assert!(!has_analyze_destination(false, true, false));
         assert!(!has_analyze_destination(false, false, true));
         assert!(!has_analyze_destination(false, false, false));
-        assert!(NO_OUTPUT_DESTINATION_HINT.contains("local copy"));
+        assert_eq!(
+            NO_OUTPUT_DESTINATION_HINT,
+            "Enable a local copy or sync to your RefBench account before analyzing."
+        );
     }
 }

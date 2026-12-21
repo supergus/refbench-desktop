@@ -3,6 +3,7 @@
 //! Drop assignment, mix detection, and job-state transitions live here so
 //! `cargo test --workspace` can run without a display server.
 
+pub mod account;
 pub mod bounce_stage;
 pub mod drop;
 pub mod icon;
@@ -10,6 +11,11 @@ pub mod job_state;
 pub mod project_fields;
 pub mod theme;
 pub mod update;
+
+pub use account::{
+    account_header_label, detail_for_plan, plan_from_auth_me, plan_label, reference_track_unlocked,
+    REFERENCE_TRACK_LOCKED_HINT,
+};
 
 pub use bounce_stage::{infer_bounce_stage, infer_bounce_stage_from_path, BounceStage};
 pub use drop::{
@@ -27,6 +33,39 @@ pub use project_fields::{
     REVISION_LABEL_HINT,
 };
 pub use update::{
-    check_for_update, enclosing_app_bundle, parse_sha256sums, update_required, verify_sha256,
-    CheckDecision, DesktopManifest, UpdateProgress, CURRENT_VERSION,
+    check_for_update, enclosing_app_bundle, parse_sha256sums, update_required,
+    update_version_label, verify_sha256, CheckDecision, DesktopManifest, UpdateProgress,
+    CURRENT_VERSION,
 };
+
+/// Default inner window size. Width is ~10% wider than the previous 760 px
+/// layout so the email, plan chip, and Sign Out chip fit on one header row.
+/// Height is tall enough for the signed-in form, including Analyze & Sync and
+/// the destination warning that appears when both output checkboxes are off.
+pub const DEFAULT_INNER_SIZE: [f32; 2] = [836.0, 940.0];
+/// Minimum inner window size. The form stays usable through the vertical ScrollArea.
+pub const MIN_INNER_SIZE: [f32; 2] = [620.0, 620.0];
+
+#[cfg(test)]
+mod viewport_tests {
+    use super::{DEFAULT_INNER_SIZE, MIN_INNER_SIZE};
+
+    #[test]
+    fn default_window_fits_1080p_and_is_taller_than_the_clipped_layout() {
+        assert_eq!(DEFAULT_INNER_SIZE[0], 836.0);
+        assert!(
+            (DEFAULT_INNER_SIZE[0] / 760.0 - 1.10).abs() < 0.01,
+            "default width should be about 10% wider than the previous 760 px layout"
+        );
+        assert!(
+            DEFAULT_INNER_SIZE[1] >= 940.0,
+            "default height must reveal Analyze, the destination warning, and bottom padding without resizing"
+        );
+        assert!(
+            DEFAULT_INNER_SIZE[1] <= 960.0,
+            "default height must stay within a 1080p laptop display"
+        );
+        assert!(MIN_INNER_SIZE[1] <= DEFAULT_INNER_SIZE[1]);
+        assert!(MIN_INNER_SIZE[0] <= DEFAULT_INNER_SIZE[0]);
+    }
+}
