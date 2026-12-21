@@ -20,6 +20,10 @@ pub fn title_font() -> FontId {
     FontId::new(30.0, FontFamily::Name(TITLE_FAMILY.into()))
 }
 
+pub fn section_heading_font() -> FontId {
+    FontId::new(14.0, FontFamily::Name(TITLE_FAMILY.into()))
+}
+
 pub fn apply(ctx: &egui::Context) {
     install_fonts(ctx);
 

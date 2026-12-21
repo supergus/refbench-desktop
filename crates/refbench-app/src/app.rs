@@ -40,8 +40,16 @@ const LOGIN_PERSIST_NOTE_TAIL: &str =
     "Login status will persist until you open the app again and explicitly log out.";
 const SIGNED_OUT_REFERENCE_HINT: &str =
     "Sign in to browse reference bundles and tracks, or let your agent pick later.";
-const PROJECT_FIELD_WIDTH: f32 = 280.0;
 const PROJECT_LABELS: [&str; 2] = ["Project Title", "Revision Label"];
+const SECTION_CARD_WIDTH: f32 = 560.0;
+const SECTION_HEADING_TOP_SPACE: f32 = 21.0;
+const SECTION_HEADING_CARD_GAP: f32 = 7.0;
+const PROJECT_FIELDS_TOP_SPACE: f32 = 26.0;
+const DEFAULT_ITEM_SPACING_Y: f32 = 8.0;
+const SECTION_MAIN_MIX: &str = "MAIN MIX";
+const SECTION_BUS_STEMS: &str = "BUS STEMS";
+const SECTION_BOUNCE_STAGE: &str = "BOUNCE STAGE";
+const SECTION_REFERENCE_TARGET: &str = "REFERENCE TARGET (OPTIONAL)";
 
 enum WorkerMsg {
     Progress(JobProgress),
@@ -741,13 +749,10 @@ impl eframe::App for RefBenchApp {
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     self.header(ui, ctx);
-                    ui.add_space(10.0);
                     self.drop_slots(ui);
-                    ui.add_space(10.0);
                     self.bounce_stage_section(ui);
-                    ui.add_space(10.0);
                     self.reference_target_section(ui, ctx);
-                    ui.add_space(10.0);
+                    ui.add_space((PROJECT_FIELDS_TOP_SPACE - DEFAULT_ITEM_SPACING_Y).max(0.0));
                     self.project_fields(ui);
                     ui.add_space(12.0);
                     self.analyze_row(ui, ctx);
@@ -894,137 +899,127 @@ impl RefBenchApp {
     }
 
     fn drop_slots(&mut self, ui: &mut egui::Ui) {
-        ui.label(RichText::new("Main Mix").color(theme::AMBER).strong());
-        egui::Frame::none()
-            .fill(theme::PANEL)
-            .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .inner_margin(10.0)
-            .show(ui, |ui| {
-                match &self.files.main_mix {
-                    Some(path) => {
-                        ui.label(path.display().to_string());
-                    }
-                    None => {
-                        ui.label(
-                            RichText::new("Drop a WAV, AIFF, FLAC, or other audio mix here")
-                                .color(theme::MUTED),
-                        );
-                    }
+        section_heading(ui, SECTION_MAIN_MIX);
+        section_card(ui, |ui| {
+            match &self.files.main_mix {
+                Some(path) => {
+                    ui.label(path.display().to_string());
                 }
-                ui.horizontal(|ui| {
-                    if ui.button("Choose Main Mix…").clicked() {
-                        if let Some(path) = rfd::FileDialog::new()
-                            .add_filter("Lossless audio", LOSSLESS_AUDIO_EXTENSIONS)
-                            .add_filter("All audio", ALL_AUDIO_EXTENSIONS)
-                            .pick_file()
-                        {
-                            self.files.set_main_mix(path);
-                            self.hint_bounce_stage();
-                            self.refresh_lossy_confirmation();
-                        }
-                    }
-                    if ui.button("Choose Folder…").clicked() {
-                        if let Some(path) = rfd::FileDialog::new().pick_folder() {
-                            if let Err(err) = self.files.apply_paths(&[path]) {
-                                self.drop_error = Some(err);
-                            } else {
-                                self.refresh_lossy_confirmation();
-                                self.hint_bounce_stage();
-                            }
-                        }
-                    }
-                });
-            });
-
-        ui.add_space(8.0);
-        ui.label(RichText::new("Bus Stems").color(theme::CYAN).strong());
-        egui::Frame::none()
-            .fill(theme::PANEL)
-            .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .inner_margin(10.0)
-            .show(ui, |ui| {
-                if self.files.stems.is_empty() {
+                None => {
                     ui.label(
-                        RichText::new("Optional. Drop stems or a folder of buses.")
+                        RichText::new("Drop a WAV, AIFF, FLAC, or other audio mix here")
                             .color(theme::MUTED),
                     );
                 }
-                let mut promote = None;
-                let mut remove = None;
-                for (index, path) in self.files.stems.iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        ui.label(path.file_name().and_then(|n| n.to_str()).unwrap_or("stem"));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("Remove").clicked() {
-                                remove = Some(index);
-                            }
-                            if ui.button("Make Main").clicked() {
-                                promote = Some(index);
-                            }
-                        });
-                    });
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Choose Main Mix…").clicked() {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .add_filter("Lossless audio", LOSSLESS_AUDIO_EXTENSIONS)
+                        .add_filter("All audio", ALL_AUDIO_EXTENSIONS)
+                        .pick_file()
+                    {
+                        self.files.set_main_mix(path);
+                        self.hint_bounce_stage();
+                        self.refresh_lossy_confirmation();
+                    }
                 }
-                if let Some(index) = promote {
-                    self.files.promote_stem(index);
-                    self.refresh_lossy_confirmation();
-                }
-                if let Some(index) = remove {
-                    self.files.remove_stem(index);
-                    self.refresh_lossy_confirmation();
-                }
-                ui.horizontal(|ui| {
-                    if ui.button("Add Bus Stems…").clicked() {
-                        if let Some(paths) = rfd::FileDialog::new()
-                            .add_filter("Lossless audio", LOSSLESS_AUDIO_EXTENSIONS)
-                            .add_filter("All audio", ALL_AUDIO_EXTENSIONS)
-                            .pick_files()
-                        {
-                            self.files.add_stems(&paths);
+                if ui.button("Choose Folder…").clicked() {
+                    if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                        if let Err(err) = self.files.apply_paths(&[path]) {
+                            self.drop_error = Some(err);
+                        } else {
                             self.refresh_lossy_confirmation();
+                            self.hint_bounce_stage();
                         }
                     }
-                    if ui.button("Clear").clicked() {
-                        self.files.clear();
-                        self.confirmed_lossy.clear();
-                        self.bounce_stage = BounceStage::Mix;
-                        self.bounce_stage_manual = false;
-                    }
-                });
+                }
             });
+        });
+
+        section_heading(ui, SECTION_BUS_STEMS);
+        section_card(ui, |ui| {
+            if self.files.stems.is_empty() {
+                ui.label(
+                    RichText::new("Optional. Drop stems or a folder of buses.").color(theme::MUTED),
+                );
+            }
+            let mut promote = None;
+            let mut remove = None;
+            for (index, path) in self.files.stems.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.label(path.file_name().and_then(|n| n.to_str()).unwrap_or("stem"));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Remove").clicked() {
+                            remove = Some(index);
+                        }
+                        if ui.button("Make Main").clicked() {
+                            promote = Some(index);
+                        }
+                    });
+                });
+            }
+            if let Some(index) = promote {
+                self.files.promote_stem(index);
+                self.refresh_lossy_confirmation();
+            }
+            if let Some(index) = remove {
+                self.files.remove_stem(index);
+                self.refresh_lossy_confirmation();
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Add Bus Stems…").clicked() {
+                    if let Some(paths) = rfd::FileDialog::new()
+                        .add_filter("Lossless audio", LOSSLESS_AUDIO_EXTENSIONS)
+                        .add_filter("All audio", ALL_AUDIO_EXTENSIONS)
+                        .pick_files()
+                    {
+                        self.files.add_stems(&paths);
+                        self.refresh_lossy_confirmation();
+                    }
+                }
+                if ui.button("Clear").clicked() {
+                    self.files.clear();
+                    self.confirmed_lossy.clear();
+                    self.bounce_stage = BounceStage::Mix;
+                    self.bounce_stage_manual = false;
+                }
+            });
+        });
         if let Some(notice) = self.lossy_notice() {
             ui.add_space(6.0);
-            Self::amber_notice(ui, notice);
+            with_section_column(ui, |ui| {
+                Self::amber_notice(ui, notice);
+            });
         }
         if let Some(err) = &self.drop_error {
-            ui.label(RichText::new(err).color(theme::CRITICAL).small());
+            with_section_column(ui, |ui| {
+                ui.label(RichText::new(err).color(theme::CRITICAL).small());
+            });
         }
     }
 
     fn bounce_stage_section(&mut self, ui: &mut egui::Ui) {
-        ui.label(RichText::new("Bounce Stage").color(theme::AMBER).strong());
-        egui::Frame::none()
-            .fill(theme::PANEL)
-            .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .inner_margin(10.0)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    self.bounce_stage_pill(ui, BounceStage::Mix);
-                    self.bounce_stage_pill(ui, BounceStage::Master);
-                });
-                let hint = match self.bounce_stage {
-                    BounceStage::Mix => {
-                        "Mix / Pre-Master compares loudness-matched tone and stereo. Loudness, crest, and PLR are treated as mastering headroom."
-                    }
-                    BounceStage::Master => {
-                        "Master scores loudness, ceiling, and limiting against finished commercial masters."
-                    }
-                };
-                ui.label(
-                    RichText::new(hint)
-                        .color(theme::MUTED)
-                        .size(DETAIL_FONT_SIZE),
-                );
+        section_heading(ui, SECTION_BOUNCE_STAGE);
+        section_card(ui, |ui| {
+            ui.horizontal(|ui| {
+                self.bounce_stage_pill(ui, BounceStage::Mix);
+                self.bounce_stage_pill(ui, BounceStage::Master);
             });
+            let hint = match self.bounce_stage {
+                BounceStage::Mix => {
+                    "Mix / Pre-Master compares loudness-matched tone and stereo. Loudness, crest, and PLR are treated as mastering headroom."
+                }
+                BounceStage::Master => {
+                    "Master scores loudness, ceiling, and limiting against finished commercial masters."
+                }
+            };
+            ui.label(
+                RichText::new(hint)
+                    .color(theme::MUTED)
+                    .size(DETAIL_FONT_SIZE),
+            );
+        });
     }
 
     fn bounce_stage_pill(&mut self, ui: &mut egui::Ui, stage: BounceStage) {
@@ -1053,43 +1048,35 @@ impl RefBenchApp {
     }
 
     fn reference_target_section(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.label(
-            RichText::new("Reference Target (Optional)")
-                .color(theme::AMBER)
-                .strong(),
-        );
-        egui::Frame::none()
-            .fill(theme::PANEL)
-            .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .inner_margin(10.0)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    self.reference_mode_pill(ui, ReferenceMode::Agent, "Let my agent pick");
-                    self.reference_mode_pill(ui, ReferenceMode::Bundle, "Reference Bundle");
-                    self.reference_mode_pill(ui, ReferenceMode::Track, "Reference Track");
-                });
-                if !self.signed_in() {
-                    ui.label(
-                        RichText::new(SIGNED_OUT_REFERENCE_HINT)
-                            .color(theme::MUTED)
-                            .size(DETAIL_FONT_SIZE),
-                    );
-                    return;
-                }
-                match self.reference_mode {
-                    ReferenceMode::Agent => {
-                        ui.label(
-                            RichText::new(
-                                "Your agent will choose a reference bundle or track in chat.",
-                            )
-                            .color(theme::MUTED)
-                            .size(DETAIL_FONT_SIZE),
-                        );
-                    }
-                    ReferenceMode::Bundle => self.bundle_picker(ui, ctx),
-                    ReferenceMode::Track => self.track_picker(ui, ctx),
-                }
+        section_heading(ui, SECTION_REFERENCE_TARGET);
+        section_card(ui, |ui| {
+            ui.horizontal(|ui| {
+                self.reference_mode_pill(ui, ReferenceMode::Agent, "Let my agent pick");
+                self.reference_mode_pill(ui, ReferenceMode::Bundle, "Reference Bundle");
+                self.reference_mode_pill(ui, ReferenceMode::Track, "Reference Track");
             });
+            if !self.signed_in() {
+                ui.label(
+                    RichText::new(SIGNED_OUT_REFERENCE_HINT)
+                        .color(theme::MUTED)
+                        .size(DETAIL_FONT_SIZE),
+                );
+                return;
+            }
+            match self.reference_mode {
+                ReferenceMode::Agent => {
+                    ui.label(
+                        RichText::new(
+                            "Your agent will choose a reference bundle or track in chat.",
+                        )
+                        .color(theme::MUTED)
+                        .size(DETAIL_FONT_SIZE),
+                    );
+                }
+                ReferenceMode::Bundle => self.bundle_picker(ui, ctx),
+                ReferenceMode::Track => self.track_picker(ui, ctx),
+            }
+        });
     }
 
     fn reference_mode_pill(&mut self, ui: &mut egui::Ui, mode: ReferenceMode, label: &str) {
@@ -1234,32 +1221,36 @@ impl RefBenchApp {
     }
 
     fn project_fields(&mut self, ui: &mut egui::Ui) {
-        let label_width = project_label_width(ui);
-        egui::Grid::new("project-fields")
-            .num_columns(2)
-            .spacing([8.0, 8.0])
-            .min_col_width(label_width)
-            .show(ui, |ui| {
-                left_justified_label(ui, PROJECT_LABELS[0], label_width);
-                let response = ui.add(
-                    egui::TextEdit::singleline(&mut self.files.project_title)
-                        .hint_text(muted_hint(PROJECT_TITLE_HINT))
-                        .text_color(theme::TEXT)
-                        .desired_width(PROJECT_FIELD_WIDTH),
-                );
-                if response.changed() {
-                    self.files.title_is_auto = false;
-                }
-                ui.end_row();
-                left_justified_label(ui, PROJECT_LABELS[1], label_width);
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.files.revision_label)
-                        .hint_text(muted_hint(REVISION_LABEL_HINT))
-                        .text_color(theme::TEXT)
-                        .desired_width(PROJECT_FIELD_WIDTH),
-                );
-                ui.end_row();
-            });
+        let column_width = section_column_width(ui);
+        with_section_column(ui, |ui| {
+            let label_width = project_label_width(ui);
+            let field_width = (column_width - label_width - ui.spacing().item_spacing.x).max(0.0);
+            egui::Grid::new("project-fields")
+                .num_columns(2)
+                .spacing([8.0, 8.0])
+                .min_col_width(label_width)
+                .show(ui, |ui| {
+                    left_justified_label(ui, PROJECT_LABELS[0], label_width);
+                    let response = ui.add(
+                        egui::TextEdit::singleline(&mut self.files.project_title)
+                            .hint_text(muted_hint(PROJECT_TITLE_HINT))
+                            .text_color(theme::TEXT)
+                            .desired_width(field_width),
+                    );
+                    if response.changed() {
+                        self.files.title_is_auto = false;
+                    }
+                    ui.end_row();
+                    left_justified_label(ui, PROJECT_LABELS[1], label_width);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.files.revision_label)
+                            .hint_text(muted_hint(REVISION_LABEL_HINT))
+                            .text_color(theme::TEXT)
+                            .desired_width(field_width),
+                    );
+                    ui.end_row();
+                });
+        });
         let save_local = ui.checkbox(
             &mut self.save_local_copy,
             RichText::new("Save local copy of analytics next to audio files")
@@ -1468,6 +1459,54 @@ impl RefBenchApp {
 /// distinct; typed text still uses [`theme::TEXT`].
 fn muted_hint(text: &'static str) -> RichText {
     RichText::new(text).color(theme::MUTED)
+}
+
+fn section_column_width(ui: &egui::Ui) -> f32 {
+    ui.available_width().min(SECTION_CARD_WIDTH)
+}
+
+fn with_section_column<R>(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let width = section_column_width(ui);
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, 0.0),
+        egui::Layout::top_down(egui::Align::Min),
+        |ui| {
+            ui.set_width(width);
+            add_contents(ui)
+        },
+    )
+    .inner
+}
+
+fn section_heading(ui: &mut egui::Ui, title: &str) {
+    // `item_spacing` already sits between widgets, so subtract it from the
+    // requested gap above each title. The gap below the title is the card spacing.
+    ui.spacing_mut().item_spacing.y = DEFAULT_ITEM_SPACING_Y;
+    ui.add_space((SECTION_HEADING_TOP_SPACE - DEFAULT_ITEM_SPACING_Y).max(0.0));
+    ui.label(
+        RichText::new(title)
+            .font(theme::section_heading_font())
+            .color(theme::CYAN),
+    );
+    ui.spacing_mut().item_spacing.y = SECTION_HEADING_CARD_GAP;
+}
+
+fn section_card(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
+    with_section_column(ui, |ui| {
+        egui::Frame::none()
+            .fill(theme::PANEL)
+            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+            .inner_margin(10.0)
+            .show(ui, |ui| {
+                // Frame paints from content min_rect, so expand to the column width
+                // and keep wrapping labels inside that width.
+                let inner_width = ui.available_width();
+                ui.set_min_width(inner_width);
+                ui.set_max_width(inner_width);
+                add_contents(ui);
+            });
+    });
+    ui.spacing_mut().item_spacing.y = DEFAULT_ITEM_SPACING_Y;
 }
 
 fn project_label_width(ui: &egui::Ui) -> f32 {
