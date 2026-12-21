@@ -1,5 +1,116 @@
 {
-  "$defs": {},
+  "$defs": {
+    "StemIntegrity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "source",
+        "lag_samples",
+        "lag_ms",
+        "gain_offset_db",
+        "null_residual_db",
+        "plr_delta_db",
+        "residual_side_ratio",
+        "missing_bands",
+        "likely_causes",
+        "stem_flags"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "pass",
+            "mix_bus_delta",
+            "warn_mismatch",
+            "error_format"
+          ]
+        },
+        "source": {
+          "enum": [
+            "local_pcm",
+            "cloud_band_backup"
+          ]
+        },
+        "lag_samples": {
+          "type": "integer"
+        },
+        "lag_ms": {
+          "type": "number"
+        },
+        "gain_offset_db": {
+          "type": "number"
+        },
+        "null_residual_db": {
+          "type": "number"
+        },
+        "plr_delta_db": {
+          "type": "number"
+        },
+        "residual_side_ratio": {
+          "type": "number"
+        },
+        "missing_bands": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "band_hz",
+              "delta_db",
+              "direction",
+              "window_start_s",
+              "window_end_s"
+            ],
+            "properties": {
+              "band_hz": {
+                "type": "number"
+              },
+              "delta_db": {
+                "type": "number"
+              },
+              "direction": {
+                "enum": [
+                  "shortfall",
+                  "surplus"
+                ]
+              },
+              "window_start_s": {
+                "type": "number"
+              },
+              "window_end_s": {
+                "type": "number"
+              }
+            }
+          }
+        },
+        "likely_causes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "stem_flags": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "reason"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
   "$id": "https://refbench.local/schemas/track-vector.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
@@ -1261,6 +1372,10 @@
         "sibilance_side_5_7k"
       ],
       "type": "object"
+    },
+    "stem_integrity": {
+      "$ref": "#/$defs/StemIntegrity",
+      "description": "Optional local stem-integrity report from `refbench --stems` or the desktop stem pre-flight. Omitted when stems were not measured."
     }
   },
   "required": [

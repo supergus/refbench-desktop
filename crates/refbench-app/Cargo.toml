@@ -1,6 +1,6 @@
 [package]
 name = "refbench-app"
-version = "1.0.2"
+version = "1.0.3"
 edition = "2021"
 description = "Native RefBench desktop GUI. Audio stays local; only analysis vectors are synced."
 license = "MIT"
