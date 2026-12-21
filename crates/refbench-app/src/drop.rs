@@ -299,6 +299,13 @@ pub fn detect_main_mix_index(files: &[PathBuf]) -> Option<usize> {
     best.map(|(index, _)| index)
 }
 
+/// Filename shown in a Bus Stems row. Falls back to `stem` when the path has no UTF-8 name.
+pub fn stem_display_name(path: &Path) -> &str {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("stem")
+}
+
 pub fn default_project_title(folder_name: Option<&str>, mix: Option<&Path>) -> String {
     if let Some(folder) = folder_name.map(str::trim).filter(|value| !value.is_empty()) {
         return folder.to_string();
@@ -479,5 +486,16 @@ mod tests {
             "print-final"
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stem_display_name_uses_the_utf8_filename() {
+        assert_eq!(
+            stem_display_name(Path::new(
+                "/tmp/08 - Robert Schumann Kreisleriana, Op. 16 - VIII. Schnell und spielerisch.wav"
+            )),
+            "08 - Robert Schumann Kreisleriana, Op. 16 - VIII. Schnell und spielerisch.wav"
+        );
+        assert_eq!(stem_display_name(Path::new("/")), "stem");
     }
 }

@@ -10,6 +10,7 @@ pub mod icon;
 pub mod job_state;
 pub mod project_fields;
 pub mod theme;
+pub mod ui_copy;
 pub mod update;
 
 pub use account::{
@@ -20,9 +21,9 @@ pub use account::{
 pub use bounce_stage::{infer_bounce_stage, infer_bounce_stage_from_path, BounceStage};
 pub use drop::{
     default_project_title, detect_main_mix_index, expand_dropped_paths, extension_lossy_selection,
-    is_gui_audio_path, scan_folder, session_lossy_notice, LossySelection, SessionFiles,
-    ALL_AUDIO_EXTENSIONS, GUI_AUDIO_EXTENSIONS, LOSSLESS_AUDIO_EXTENSIONS, LOSSY_FORMAT_WARNING,
-    MAYBE_LOSSY_CONTAINER_NOTE,
+    is_gui_audio_path, scan_folder, session_lossy_notice, stem_display_name, LossySelection,
+    SessionFiles, ALL_AUDIO_EXTENSIONS, GUI_AUDIO_EXTENSIONS, LOSSLESS_AUDIO_EXTENSIONS,
+    LOSSY_FORMAT_WARNING, MAYBE_LOSSY_CONTAINER_NOTE,
 };
 pub use icon::{decode_app_icon, DecodedIcon};
 pub use job_state::{
