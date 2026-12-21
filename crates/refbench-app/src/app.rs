@@ -14,7 +14,8 @@ use refbench_app::account::{
 };
 use refbench_app::bounce_stage::{infer_bounce_stage_from_path, BounceStage};
 use refbench_app::drop::{
-    session_lossy_notice, SessionFiles, ALL_AUDIO_EXTENSIONS, LOSSLESS_AUDIO_EXTENSIONS,
+    session_lossy_notice, stem_display_name, SessionFiles, ALL_AUDIO_EXTENSIONS,
+    LOSSLESS_AUDIO_EXTENSIONS,
 };
 use refbench_app::job_state::{
     apply_progress, can_start_analyze, finish_analyze_err, finish_analyze_ok, finish_login_err,
@@ -23,6 +24,12 @@ use refbench_app::job_state::{
 };
 use refbench_app::project_fields::{optional_field_value, PROJECT_TITLE_HINT, REVISION_LABEL_HINT};
 use refbench_app::theme;
+use refbench_app::ui_copy::{
+    ANALYZE_LOCAL_LABEL, ANALYZE_SYNC_LABEL, CHOOSE_FOLDER_LABEL, CHOOSE_MIX_LABEL, MAKE_MIX_LABEL,
+    REFERENCE_AGENT_LABEL, REFERENCE_BUNDLE_LABEL, REFERENCE_TRACK_LABEL, REMOVE_STEM_LABEL,
+    SECTION_BOUNCE_STAGE, SECTION_BUS_STEMS, SECTION_MAIN_MIX, SECTION_REFERENCE_TARGET,
+    SIGN_OUT_LABEL,
+};
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 use refbench_app::update::apply_update;
 use refbench_app::update::{
@@ -54,10 +61,6 @@ const PROJECT_FIELDS_TOP_SPACE: f32 = 26.0;
 const REVISION_CHECKBOX_GAP: f32 = 12.0;
 const SECTION_CARD_RADIUS: f32 = 8.0;
 const DEFAULT_ITEM_SPACING_Y: f32 = 8.0;
-const SECTION_MAIN_MIX: &str = "MAIN MIX";
-const SECTION_BUS_STEMS: &str = "BUS STEMS";
-const SECTION_BOUNCE_STAGE: &str = "BOUNCE STAGE";
-const SECTION_REFERENCE_TARGET: &str = "REFERENCE TARGET (OPTIONAL)";
 
 enum WorkerMsg {
     Progress(JobProgress),
@@ -940,7 +943,7 @@ impl RefBenchApp {
                         config::has_api_key(&self.config),
                     ))
                     .color(if self.signed_in() {
-                        theme::OK
+                        theme::HEADER_EMAIL
                     } else {
                         theme::MUTED
                     })
@@ -1004,7 +1007,7 @@ impl RefBenchApp {
                 }
             }
             ui.horizontal(|ui| {
-                if ui.button("Choose Main Mix…").clicked() {
+                if ui.button(CHOOSE_MIX_LABEL).clicked() {
                     if let Some(path) = rfd::FileDialog::new()
                         .add_filter("Lossless audio", LOSSLESS_AUDIO_EXTENSIONS)
                         .add_filter("All audio", ALL_AUDIO_EXTENSIONS)
@@ -1015,7 +1018,7 @@ impl RefBenchApp {
                         self.refresh_lossy_confirmation();
                     }
                 }
-                if ui.button("Choose Folder…").clicked() {
+                if ui.button(CHOOSE_FOLDER_LABEL).clicked() {
                     if let Some(path) = rfd::FileDialog::new().pick_folder() {
                         if let Err(err) = self.files.apply_paths(&[path]) {
                             self.drop_error = Some(err);
@@ -1039,14 +1042,20 @@ impl RefBenchApp {
             let mut remove = None;
             for (index, path) in self.files.stems.iter().enumerate() {
                 ui.horizontal(|ui| {
-                    ui.label(path.file_name().and_then(|n| n.to_str()).unwrap_or("stem"));
+                    // Allocate the trailing actions first so a long filename
+                    // truncates in the remaining width instead of colliding.
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("Remove").clicked() {
+                        if ui.button(REMOVE_STEM_LABEL).clicked() {
                             remove = Some(index);
                         }
-                        if ui.button("Make Main").clicked() {
+                        if ui.button(MAKE_MIX_LABEL).clicked() {
                             promote = Some(index);
                         }
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            let filename = stem_display_name(path);
+                            ui.add(egui::Label::new(filename).truncate())
+                                .on_hover_text(filename);
+                        });
                     });
                 });
             }
@@ -1115,24 +1124,7 @@ impl RefBenchApp {
 
     fn bounce_stage_pill(&mut self, ui: &mut egui::Ui, stage: BounceStage) {
         let selected = self.bounce_stage == stage;
-        let text = RichText::new(stage.label())
-            .size(DETAIL_FONT_SIZE)
-            .color(if selected {
-                Color32::from_rgb(0x14, 0x10, 0x0A)
-            } else {
-                theme::TEXT
-            });
-        let button = egui::Button::new(text)
-            .fill(if selected { theme::AMBER } else { theme::ELEV })
-            .stroke(egui::Stroke::new(
-                1.0,
-                if selected {
-                    theme::AMBER
-                } else {
-                    theme::BORDER
-                },
-            ));
-        if ui.add(button).clicked() {
+        if toggle_button(ui, stage.label(), selected, true).clicked() {
             self.bounce_stage = stage;
             self.bounce_stage_manual = true;
         }
@@ -1154,12 +1146,12 @@ impl RefBenchApp {
         section_heading(ui, SECTION_REFERENCE_TARGET);
         section_card(ui, |ui| {
             ui.horizontal(|ui| {
-                self.reference_mode_pill(ui, ReferenceMode::Agent, "Let my agent pick", true);
-                self.reference_mode_pill(ui, ReferenceMode::Bundle, "Reference Bundle", true);
+                self.reference_mode_pill(ui, ReferenceMode::Agent, REFERENCE_AGENT_LABEL, true);
+                self.reference_mode_pill(ui, ReferenceMode::Bundle, REFERENCE_BUNDLE_LABEL, true);
                 self.reference_mode_pill(
                     ui,
                     ReferenceMode::Track,
-                    "Reference Track",
+                    REFERENCE_TRACK_LABEL,
                     !self.reference_track_locked(),
                 );
             });
@@ -1195,26 +1187,7 @@ impl RefBenchApp {
         enabled: bool,
     ) {
         let selected = self.reference_mode == mode && enabled;
-        let text = RichText::new(label)
-            .size(DETAIL_FONT_SIZE)
-            .color(if selected {
-                Color32::from_rgb(0x14, 0x10, 0x0A)
-            } else if enabled {
-                theme::TEXT
-            } else {
-                theme::MUTED
-            });
-        let button = egui::Button::new(text)
-            .fill(if selected { theme::AMBER } else { theme::ELEV })
-            .stroke(egui::Stroke::new(
-                1.0,
-                if selected {
-                    theme::AMBER
-                } else {
-                    theme::BORDER
-                },
-            ));
-        let response = ui.add_enabled(enabled, button);
+        let response = toggle_button(ui, label, selected, enabled);
         if !enabled {
             response.on_disabled_hover_text(REFERENCE_TRACK_LOCKED_HINT);
         } else if response.clicked() {
@@ -1408,17 +1381,11 @@ impl RefBenchApp {
             && !matches!(self.login, LoginState::Waiting)
             && has_destination;
         let label = if self.signed_in() && self.sync_enabled {
-            "Analyze & Sync"
+            ANALYZE_SYNC_LABEL
         } else {
-            "Analyze Locally"
+            ANALYZE_LOCAL_LABEL
         };
-        let button = egui::Button::new(
-            RichText::new(label)
-                .color(Color32::from_rgb(0x14, 0x10, 0x0A))
-                .size(theme::BUTTON_FONT_SIZE),
-        )
-        .fill(theme::AMBER);
-        if ui.add_enabled(enabled, button).clicked() {
+        if primary_cta_button(ui, label, enabled).clicked() {
             self.start_analyze(ctx);
         }
         if !has_destination {
@@ -1584,6 +1551,50 @@ fn muted_hint(text: &'static str) -> RichText {
     RichText::new(text).color(theme::MUTED)
 }
 
+fn toggle_button(ui: &mut egui::Ui, label: &str, selected: bool, enabled: bool) -> egui::Response {
+    ui.scope(|ui| {
+        if selected && enabled {
+            theme::apply_cobalt_button_visuals(ui.visuals_mut());
+        }
+        let text = RichText::new(label)
+            .size(DETAIL_FONT_SIZE)
+            .color(if selected && enabled {
+                theme::COBALT_TEXT
+            } else if enabled {
+                theme::TEXT
+            } else {
+                theme::MUTED
+            });
+        ui.add_enabled(enabled, egui::Button::new(text))
+    })
+    .inner
+}
+
+fn primary_cta_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
+    ui.scope(|ui| {
+        if enabled {
+            theme::apply_cobalt_button_visuals(ui.visuals_mut());
+            ui.add(egui::Button::new(
+                RichText::new(label)
+                    .color(theme::COBALT_TEXT)
+                    .size(theme::BUTTON_FONT_SIZE),
+            ))
+        } else {
+            ui.add_enabled(
+                false,
+                egui::Button::new(
+                    RichText::new(label)
+                        .color(theme::CTA_DISABLED_TEXT)
+                        .size(theme::BUTTON_FONT_SIZE),
+                )
+                .fill(theme::CTA_DISABLED_FILL)
+                .stroke(egui::Stroke::new(1.0, theme::CTA_DISABLED_FILL)),
+            )
+        }
+    })
+    .inner
+}
+
 fn plan_chip(ui: &mut egui::Ui, label: &str) {
     egui::Frame::none()
         .fill(Color32::from_rgba_unmultiplied(0xD4, 0xA0, 0x5A, 26))
@@ -1592,9 +1603,20 @@ fn plan_chip(ui: &mut egui::Ui, label: &str) {
             Color32::from_rgba_unmultiplied(0xD4, 0xA0, 0x5A, 115),
         ))
         .rounding(egui::Rounding::same(theme::CHIP_CORNER_RADIUS))
-        .inner_margin(egui::Margin::symmetric(8.0, 2.0))
+        .inner_margin(egui::Margin::symmetric(
+            theme::PLAN_CHIP_PAD_X,
+            theme::PLAN_CHIP_PAD_Y,
+        ))
         .show(ui, |ui| {
-            ui.label(RichText::new(label).color(theme::AMBER).size(12.0).strong());
+            ui.set_min_width(theme::PLAN_CHIP_MIN_WIDTH);
+            ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+                ui.label(
+                    RichText::new(label)
+                        .color(theme::AMBER)
+                        .size(theme::PLAN_CHIP_FONT_SIZE)
+                        .strong(),
+                );
+            });
         });
 }
 
@@ -1602,24 +1624,25 @@ fn sign_out_chip(ui: &mut egui::Ui) -> egui::Response {
     ui.scope(|ui| {
         let visuals = ui.visuals_mut();
         let chip_rounding = egui::Rounding::same(theme::CHIP_CORNER_RADIUS);
-        visuals.widgets.inactive.bg_fill = Color32::from_rgba_unmultiplied(0x38, 0xBD, 0xF8, 31);
-        visuals.widgets.inactive.weak_bg_fill = visuals.widgets.inactive.bg_fill;
-        visuals.widgets.inactive.bg_stroke =
-            egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, 107));
+        visuals.widgets.inactive.bg_fill = theme::SIGN_OUT_FILL;
+        visuals.widgets.inactive.weak_bg_fill = theme::SIGN_OUT_FILL;
+        visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, theme::SIGN_OUT_STROKE);
+        visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, theme::SIGN_OUT_TEXT);
         visuals.widgets.inactive.rounding = chip_rounding;
-        visuals.widgets.hovered.bg_fill = Color32::from_rgba_unmultiplied(0x38, 0xBD, 0xF8, 56);
-        visuals.widgets.hovered.weak_bg_fill = visuals.widgets.hovered.bg_fill;
-        visuals.widgets.hovered.bg_stroke =
-            egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, 180));
+        visuals.widgets.hovered.bg_fill = theme::SIGN_OUT_FILL;
+        visuals.widgets.hovered.weak_bg_fill = theme::SIGN_OUT_FILL;
+        visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, theme::AMBER);
+        visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, theme::SIGN_OUT_TEXT);
         visuals.widgets.hovered.rounding = chip_rounding;
-        visuals.widgets.active.bg_fill = Color32::from_rgba_unmultiplied(0x38, 0xBD, 0xF8, 80);
-        visuals.widgets.active.weak_bg_fill = visuals.widgets.active.bg_fill;
-        visuals.widgets.active.bg_stroke = visuals.widgets.hovered.bg_stroke;
+        visuals.widgets.active.bg_fill = theme::SIGN_OUT_FILL;
+        visuals.widgets.active.weak_bg_fill = theme::SIGN_OUT_FILL;
+        visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, theme::AMBER);
+        visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, theme::SIGN_OUT_TEXT);
         visuals.widgets.active.rounding = chip_rounding;
         ui.add(
             egui::Button::new(
-                RichText::new("Sign Out")
-                    .color(theme::CYAN)
+                RichText::new(SIGN_OUT_LABEL)
+                    .color(theme::SIGN_OUT_TEXT)
                     .size(theme::BUTTON_FONT_SIZE),
             )
             .rounding(egui::Rounding::same(theme::CHIP_CORNER_RADIUS)),
@@ -1653,7 +1676,7 @@ fn section_heading(ui: &mut egui::Ui, title: &str) {
     ui.label(
         RichText::new(title)
             .font(theme::section_heading_font())
-            .color(theme::CYAN),
+            .color(theme::SECTION_HEADING),
     );
     ui.spacing_mut().item_spacing.y = SECTION_HEADING_CARD_GAP;
 }

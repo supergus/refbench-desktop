@@ -12,6 +12,26 @@ pub const AMBER: Color32 = Color32::from_rgb(0xD4, 0xA0, 0x5A);
 pub const CYAN: Color32 = Color32::from_rgb(0x38, 0xBD, 0xF8);
 pub const OK: Color32 = Color32::from_rgb(0x34, 0xD3, 0x99);
 pub const CRITICAL: Color32 = Color32::from_rgb(0xF8, 0x71, 0x71);
+/// Deep Cobalt Blue for active toggles and the enabled primary CTA.
+pub const COBALT: Color32 = Color32::from_rgb(0x25, 0x63, 0xEB);
+/// Hover/pressed fill for cobalt toggles and the primary CTA.
+pub const COBALT_HOVER: Color32 = Color32::from_rgb(0x1D, 0x4E, 0xD8);
+/// Light label color on cobalt fills.
+pub const COBALT_TEXT: Color32 = Color32::from_rgb(0xF8, 0xFA, 0xFC);
+/// Muted cobalt-slate fill for a disabled primary CTA.
+pub const CTA_DISABLED_FILL: Color32 = Color32::from_rgb(0x1E, 0x3A, 0x5F);
+/// Muted slate label for a disabled primary CTA.
+pub const CTA_DISABLED_TEXT: Color32 = Color32::from_rgb(0x94, 0xA3, 0xB8);
+/// Section headers such as MAIN MIX and BUS STEMS.
+pub const SECTION_HEADING: Color32 = Color32::from_rgb(0x60, 0xA5, 0xFA);
+/// Signed-in email in the header.
+pub const HEADER_EMAIL: Color32 = Color32::from_rgb(0xE2, 0xE8, 0xF0);
+/// Neutral slate Sign Out chip fill.
+pub const SIGN_OUT_FILL: Color32 = Color32::from_rgb(0x1E, 0x29, 0x3B);
+/// Neutral slate Sign Out chip border.
+pub const SIGN_OUT_STROKE: Color32 = Color32::from_rgb(0x47, 0x55, 0x69);
+/// Neutral slate Sign Out chip label.
+pub const SIGN_OUT_TEXT: Color32 = Color32::from_rgb(0xE2, 0xE8, 0xF0);
 /// Shared button label size. egui's default Button style is 12.5 pt, which reads
 /// smaller than the 14 pt segmented toggles.
 pub const BUTTON_FONT_SIZE: f32 = 14.0;
@@ -19,6 +39,14 @@ pub const BUTTON_FONT_SIZE: f32 = 14.0;
 pub const BUTTON_CORNER_RADIUS: f32 = 8.0;
 /// Plan and Sign Out chips stay pill-shaped.
 pub const CHIP_CORNER_RADIUS: f32 = 999.0;
+/// Horizontal padding that keeps short plan labels (`Pro`, `Free`) pill-shaped.
+pub const PLAN_CHIP_PAD_X: f32 = 14.0;
+/// Vertical padding for the plan chip.
+pub const PLAN_CHIP_PAD_Y: f32 = 4.0;
+/// Minimum plan-chip content width so the pill stays wider than it is tall.
+pub const PLAN_CHIP_MIN_WIDTH: f32 = 52.0;
+/// Plan-chip label size.
+pub const PLAN_CHIP_FONT_SIZE: f32 = 12.0;
 
 const TITLE_FONT: &[u8] = include_bytes!("../assets/LiberationSans-Bold.ttf");
 const TITLE_FAMILY: &str = "refbench-title";
@@ -29,6 +57,23 @@ pub fn title_font() -> FontId {
 
 pub fn section_heading_font() -> FontId {
     FontId::new(14.0, FontFamily::Name(TITLE_FAMILY.into()))
+}
+
+/// Paint selected toggles and the enabled primary CTA in Deep Cobalt Blue,
+/// with a darker cobalt hover/press fill and the shared amber hover outline.
+pub fn apply_cobalt_button_visuals(visuals: &mut Visuals) {
+    visuals.widgets.inactive.bg_fill = COBALT;
+    visuals.widgets.inactive.weak_bg_fill = COBALT;
+    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, COBALT_TEXT);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, COBALT);
+    visuals.widgets.hovered.bg_fill = COBALT_HOVER;
+    visuals.widgets.hovered.weak_bg_fill = COBALT_HOVER;
+    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, COBALT_TEXT);
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, AMBER);
+    visuals.widgets.active.bg_fill = COBALT_HOVER;
+    visuals.widgets.active.weak_bg_fill = COBALT_HOVER;
+    visuals.widgets.active.fg_stroke = Stroke::new(1.0, COBALT_TEXT);
+    visuals.widgets.active.bg_stroke = Stroke::new(1.0, AMBER);
 }
 
 pub fn apply(ctx: &egui::Context) {
@@ -126,5 +171,64 @@ mod tests {
         assert_eq!(visuals.widgets.active.rounding, expected);
         assert_eq!(BUTTON_CORNER_RADIUS, 8.0);
         assert_eq!(CHIP_CORNER_RADIUS, 999.0);
+    }
+
+    #[test]
+    fn deep_cobalt_palette_matches_the_v1_0_5_tokens() {
+        assert_eq!(COBALT, Color32::from_rgb(0x25, 0x63, 0xEB));
+        assert_eq!(COBALT_HOVER, Color32::from_rgb(0x1D, 0x4E, 0xD8));
+        assert_eq!(COBALT_TEXT, Color32::from_rgb(0xF8, 0xFA, 0xFC));
+        assert_eq!(CTA_DISABLED_FILL, Color32::from_rgb(0x1E, 0x3A, 0x5F));
+        assert_eq!(CTA_DISABLED_TEXT, Color32::from_rgb(0x94, 0xA3, 0xB8));
+        assert_eq!(SECTION_HEADING, Color32::from_rgb(0x60, 0xA5, 0xFA));
+        assert_eq!(HEADER_EMAIL, Color32::from_rgb(0xE2, 0xE8, 0xF0));
+        assert_eq!(SIGN_OUT_FILL, Color32::from_rgb(0x1E, 0x29, 0x3B));
+        assert_eq!(SIGN_OUT_STROKE, Color32::from_rgb(0x47, 0x55, 0x69));
+        assert_eq!(SIGN_OUT_TEXT, Color32::from_rgb(0xE2, 0xE8, 0xF0));
+        assert_eq!(AMBER, Color32::from_rgb(0xD4, 0xA0, 0x5A));
+        assert_ne!(HEADER_EMAIL, OK);
+        assert_ne!(SECTION_HEADING, CYAN);
+    }
+
+    #[test]
+    fn apply_keeps_the_amber_hover_outline_on_buttons_and_inputs() {
+        let ctx = egui::Context::default();
+        apply(&ctx);
+        let visuals = ctx.style().visuals.clone();
+        assert_eq!(visuals.widgets.hovered.bg_stroke, Stroke::new(1.0, AMBER));
+        assert_eq!(
+            visuals.selection.bg_fill,
+            Color32::from_rgba_unmultiplied(0xD4, 0xA0, 0x5A, 80)
+        );
+        assert_eq!(visuals.hyperlink_color, AMBER);
+    }
+
+    #[test]
+    fn cobalt_button_visuals_use_light_text_and_keep_the_amber_hover_outline() {
+        let mut visuals = Visuals::dark();
+        apply_cobalt_button_visuals(&mut visuals);
+        assert_eq!(visuals.widgets.inactive.bg_fill, COBALT);
+        assert_eq!(visuals.widgets.inactive.weak_bg_fill, COBALT);
+        assert_eq!(visuals.widgets.inactive.fg_stroke.color, COBALT_TEXT);
+        assert_eq!(visuals.widgets.hovered.bg_fill, COBALT_HOVER);
+        assert_eq!(visuals.widgets.hovered.weak_bg_fill, COBALT_HOVER);
+        assert_eq!(visuals.widgets.hovered.bg_stroke, Stroke::new(1.0, AMBER));
+        assert_eq!(visuals.widgets.active.bg_fill, COBALT_HOVER);
+        assert_eq!(visuals.widgets.active.fg_stroke.color, COBALT_TEXT);
+        assert_eq!(visuals.widgets.active.bg_stroke, Stroke::new(1.0, AMBER));
+    }
+
+    #[test]
+    fn plan_chip_padding_keeps_short_labels_wider_than_they_are_tall() {
+        assert_eq!(PLAN_CHIP_PAD_X, 14.0);
+        assert_eq!(PLAN_CHIP_PAD_Y, 4.0);
+        assert_eq!(PLAN_CHIP_MIN_WIDTH, 52.0);
+        let estimated_height = PLAN_CHIP_FONT_SIZE + PLAN_CHIP_PAD_Y * 2.0;
+        let estimated_min_width = PLAN_CHIP_MIN_WIDTH + PLAN_CHIP_PAD_X * 2.0;
+        assert!(
+            estimated_min_width > estimated_height,
+            "plan chip min width {estimated_min_width} must exceed height {estimated_height}"
+        );
+        assert!(PLAN_CHIP_PAD_X > PLAN_CHIP_PAD_Y);
     }
 }
