@@ -41,9 +41,10 @@ pub use update::{
 
 /// Default inner window size. Width is ~10% wider than the previous 760 px
 /// layout so the email, plan chip, and Sign Out chip fit on one header row.
-/// Height is tall enough for the signed-in form, including Analyze & Sync and
-/// the destination warning that appears when both output checkboxes are off.
-pub const DEFAULT_INNER_SIZE: [f32; 2] = [836.0, 940.0];
+/// Height is tall enough for the signed-in form, including the extra section
+/// spacing, a wrapped Main Mix path, the Reference Bundle dropdown, Analyze &
+/// Sync, and the Analysis results card without resizing.
+pub const DEFAULT_INNER_SIZE: [f32; 2] = [836.0, 1050.0];
 /// Minimum inner window size. The form stays usable through the vertical ScrollArea.
 pub const MIN_INNER_SIZE: [f32; 2] = [620.0, 620.0];
 
@@ -58,12 +59,13 @@ mod viewport_tests {
             (DEFAULT_INNER_SIZE[0] / 760.0 - 1.10).abs() < 0.01,
             "default width should be about 10% wider than the previous 760 px layout"
         );
+        assert_eq!(DEFAULT_INNER_SIZE[1], 1050.0);
         assert!(
-            DEFAULT_INNER_SIZE[1] >= 940.0,
-            "default height must reveal Analyze, the destination warning, and bottom padding without resizing"
+            DEFAULT_INNER_SIZE[1] >= 1050.0,
+            "default height must reveal Analyze, the Analysis results card, and bottom padding without resizing"
         );
         assert!(
-            DEFAULT_INNER_SIZE[1] <= 960.0,
+            DEFAULT_INNER_SIZE[1] <= 1060.0,
             "default height must stay within a 1080p laptop display"
         );
         assert!(MIN_INNER_SIZE[1] <= DEFAULT_INNER_SIZE[1]);

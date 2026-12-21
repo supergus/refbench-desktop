@@ -12,20 +12,22 @@ pub const AMBER: Color32 = Color32::from_rgb(0xD4, 0xA0, 0x5A);
 pub const CYAN: Color32 = Color32::from_rgb(0x38, 0xBD, 0xF8);
 pub const OK: Color32 = Color32::from_rgb(0x34, 0xD3, 0x99);
 pub const CRITICAL: Color32 = Color32::from_rgb(0xF8, 0x71, 0x71);
-/// Deep Cobalt Blue for active toggles and the enabled primary CTA.
-pub const COBALT: Color32 = Color32::from_rgb(0x25, 0x63, 0xEB);
-/// Hover/pressed fill for cobalt toggles and the primary CTA.
-pub const COBALT_HOVER: Color32 = Color32::from_rgb(0x1D, 0x4E, 0xD8);
-/// Light label color on cobalt fills.
-pub const COBALT_TEXT: Color32 = Color32::from_rgb(0xF8, 0xFA, 0xFC);
+/// Sky-blue fill for active toggles and the enabled primary CTA.
+pub const SKY: Color32 = Color32::from_rgb(0x60, 0xA5, 0xFA);
+/// Lighter sky-blue hover fill for toggles and the primary CTA.
+pub const SKY_HOVER: Color32 = Color32::from_rgb(0x93, 0xC5, 0xFD);
+/// Pressed sky-blue fill for toggles and the primary CTA.
+pub const SKY_ACTIVE: Color32 = Color32::from_rgb(0x3B, 0x82, 0xF6);
+/// Dark label color on sky-blue fills.
+pub const SKY_TEXT: Color32 = Color32::from_rgb(0x0B, 0x12, 0x20);
 /// Muted cobalt-slate fill for a disabled primary CTA.
 pub const CTA_DISABLED_FILL: Color32 = Color32::from_rgb(0x1E, 0x3A, 0x5F);
 /// Muted slate label for a disabled primary CTA.
 pub const CTA_DISABLED_TEXT: Color32 = Color32::from_rgb(0x94, 0xA3, 0xB8);
-/// Section headers such as MAIN MIX and BUS STEMS.
-pub const SECTION_HEADING: Color32 = Color32::from_rgb(0x60, 0xA5, 0xFA);
+/// Deep Cobalt Blue for section headers such as MAIN MIX and BUS STEMS.
+pub const SECTION_HEADING: Color32 = Color32::from_rgb(0x25, 0x63, 0xEB);
 /// Signed-in email in the header.
-pub const HEADER_EMAIL: Color32 = Color32::from_rgb(0xE2, 0xE8, 0xF0);
+pub const HEADER_EMAIL: Color32 = Color32::from_rgb(0x93, 0xC5, 0xFD);
 /// Neutral slate Sign Out chip fill.
 pub const SIGN_OUT_FILL: Color32 = Color32::from_rgb(0x1E, 0x29, 0x3B);
 /// Neutral slate Sign Out chip border.
@@ -59,20 +61,20 @@ pub fn section_heading_font() -> FontId {
     FontId::new(14.0, FontFamily::Name(TITLE_FAMILY.into()))
 }
 
-/// Paint selected toggles and the enabled primary CTA in Deep Cobalt Blue,
-/// with a darker cobalt hover/press fill and the shared amber hover outline.
-pub fn apply_cobalt_button_visuals(visuals: &mut Visuals) {
-    visuals.widgets.inactive.bg_fill = COBALT;
-    visuals.widgets.inactive.weak_bg_fill = COBALT;
-    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, COBALT_TEXT);
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, COBALT);
-    visuals.widgets.hovered.bg_fill = COBALT_HOVER;
-    visuals.widgets.hovered.weak_bg_fill = COBALT_HOVER;
-    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, COBALT_TEXT);
+/// Paint selected toggles and the enabled primary CTA in sky blue,
+/// with a lighter hover fill, a pressed shade, and the shared amber hover outline.
+pub fn apply_sky_button_visuals(visuals: &mut Visuals) {
+    visuals.widgets.inactive.bg_fill = SKY;
+    visuals.widgets.inactive.weak_bg_fill = SKY;
+    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, SKY_TEXT);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, SKY);
+    visuals.widgets.hovered.bg_fill = SKY_HOVER;
+    visuals.widgets.hovered.weak_bg_fill = SKY_HOVER;
+    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, SKY_TEXT);
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, AMBER);
-    visuals.widgets.active.bg_fill = COBALT_HOVER;
-    visuals.widgets.active.weak_bg_fill = COBALT_HOVER;
-    visuals.widgets.active.fg_stroke = Stroke::new(1.0, COBALT_TEXT);
+    visuals.widgets.active.bg_fill = SKY_ACTIVE;
+    visuals.widgets.active.weak_bg_fill = SKY_ACTIVE;
+    visuals.widgets.active.fg_stroke = Stroke::new(1.0, SKY_TEXT);
     visuals.widgets.active.bg_stroke = Stroke::new(1.0, AMBER);
 }
 
@@ -174,20 +176,25 @@ mod tests {
     }
 
     #[test]
-    fn deep_cobalt_palette_matches_the_v1_0_5_tokens() {
-        assert_eq!(COBALT, Color32::from_rgb(0x25, 0x63, 0xEB));
-        assert_eq!(COBALT_HOVER, Color32::from_rgb(0x1D, 0x4E, 0xD8));
-        assert_eq!(COBALT_TEXT, Color32::from_rgb(0xF8, 0xFA, 0xFC));
+    fn flipped_blues_palette_matches_the_v1_0_7_tokens() {
+        assert_eq!(SKY, Color32::from_rgb(0x60, 0xA5, 0xFA));
+        assert_eq!(SKY_HOVER, Color32::from_rgb(0x93, 0xC5, 0xFD));
+        assert_eq!(SKY_ACTIVE, Color32::from_rgb(0x3B, 0x82, 0xF6));
+        assert_eq!(SKY_TEXT, Color32::from_rgb(0x0B, 0x12, 0x20));
         assert_eq!(CTA_DISABLED_FILL, Color32::from_rgb(0x1E, 0x3A, 0x5F));
         assert_eq!(CTA_DISABLED_TEXT, Color32::from_rgb(0x94, 0xA3, 0xB8));
-        assert_eq!(SECTION_HEADING, Color32::from_rgb(0x60, 0xA5, 0xFA));
-        assert_eq!(HEADER_EMAIL, Color32::from_rgb(0xE2, 0xE8, 0xF0));
+        assert_eq!(SECTION_HEADING, Color32::from_rgb(0x25, 0x63, 0xEB));
+        assert_eq!(HEADER_EMAIL, Color32::from_rgb(0x93, 0xC5, 0xFD));
         assert_eq!(SIGN_OUT_FILL, Color32::from_rgb(0x1E, 0x29, 0x3B));
         assert_eq!(SIGN_OUT_STROKE, Color32::from_rgb(0x47, 0x55, 0x69));
         assert_eq!(SIGN_OUT_TEXT, Color32::from_rgb(0xE2, 0xE8, 0xF0));
         assert_eq!(AMBER, Color32::from_rgb(0xD4, 0xA0, 0x5A));
         assert_ne!(HEADER_EMAIL, OK);
         assert_ne!(SECTION_HEADING, CYAN);
+        assert_ne!(SECTION_HEADING, SKY);
+        assert_ne!(CTA_DISABLED_FILL, SKY);
+        assert_ne!(CTA_DISABLED_TEXT, SKY_TEXT);
+        assert_ne!(HEADER_EMAIL, SIGN_OUT_TEXT);
     }
 
     #[test]
@@ -204,17 +211,19 @@ mod tests {
     }
 
     #[test]
-    fn cobalt_button_visuals_use_light_text_and_keep_the_amber_hover_outline() {
+    fn sky_button_visuals_use_dark_text_and_keep_the_amber_hover_outline() {
         let mut visuals = Visuals::dark();
-        apply_cobalt_button_visuals(&mut visuals);
-        assert_eq!(visuals.widgets.inactive.bg_fill, COBALT);
-        assert_eq!(visuals.widgets.inactive.weak_bg_fill, COBALT);
-        assert_eq!(visuals.widgets.inactive.fg_stroke.color, COBALT_TEXT);
-        assert_eq!(visuals.widgets.hovered.bg_fill, COBALT_HOVER);
-        assert_eq!(visuals.widgets.hovered.weak_bg_fill, COBALT_HOVER);
+        apply_sky_button_visuals(&mut visuals);
+        assert_eq!(visuals.widgets.inactive.bg_fill, SKY);
+        assert_eq!(visuals.widgets.inactive.weak_bg_fill, SKY);
+        assert_eq!(visuals.widgets.inactive.fg_stroke.color, SKY_TEXT);
+        assert_eq!(visuals.widgets.hovered.bg_fill, SKY_HOVER);
+        assert_eq!(visuals.widgets.hovered.weak_bg_fill, SKY_HOVER);
+        assert_eq!(visuals.widgets.hovered.fg_stroke.color, SKY_TEXT);
         assert_eq!(visuals.widgets.hovered.bg_stroke, Stroke::new(1.0, AMBER));
-        assert_eq!(visuals.widgets.active.bg_fill, COBALT_HOVER);
-        assert_eq!(visuals.widgets.active.fg_stroke.color, COBALT_TEXT);
+        assert_eq!(visuals.widgets.active.bg_fill, SKY_ACTIVE);
+        assert_eq!(visuals.widgets.active.weak_bg_fill, SKY_ACTIVE);
+        assert_eq!(visuals.widgets.active.fg_stroke.color, SKY_TEXT);
         assert_eq!(visuals.widgets.active.bg_stroke, Stroke::new(1.0, AMBER));
     }
 
