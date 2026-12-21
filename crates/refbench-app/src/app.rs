@@ -8,6 +8,10 @@ use std::sync::Arc;
 use std::thread;
 
 use eframe::egui::{self, Color32, RichText, Sense};
+use refbench_app::account::{
+    account_header_label, plan_from_auth_me, plan_label, reference_track_unlocked,
+    REFERENCE_TRACK_LOCKED_HINT,
+};
 use refbench_app::bounce_stage::{infer_bounce_stage_from_path, BounceStage};
 use refbench_app::drop::{
     session_lossy_notice, SessionFiles, ALL_AUDIO_EXTENSIONS, LOSSLESS_AUDIO_EXTENSIONS,
@@ -22,7 +26,8 @@ use refbench_app::theme;
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 use refbench_app::update::apply_update;
 use refbench_app::update::{
-    check_for_update, CheckDecision, DesktopManifest, UpdateProgress, CURRENT_VERSION,
+    check_for_update, update_version_label, CheckDecision, DesktopManifest, UpdateProgress,
+    CURRENT_VERSION,
 };
 use refbench_core::config::{self, Config};
 use refbench_core::oauth::{self, LoginOptions};
@@ -38,13 +43,16 @@ const HEADER_ICON_SIZE: f32 = 32.0;
 const LOGIN_PERSIST_NOTE_LEAD: &str = "After logging in, you may close the app.";
 const LOGIN_PERSIST_NOTE_TAIL: &str =
     "Login status will persist until you open the app again and explicitly log out.";
+const HEADER_INTRO_SPACING_Y: f32 = 2.0;
 const SIGNED_OUT_REFERENCE_HINT: &str =
     "Sign in to browse reference bundles and tracks, or let your agent pick later.";
 const PROJECT_LABELS: [&str; 2] = ["Project Title", "Revision Label"];
-const SECTION_CARD_WIDTH: f32 = 560.0;
+const SECTION_CARD_WIDTH: f32 = 616.0;
 const SECTION_HEADING_TOP_SPACE: f32 = 21.0;
 const SECTION_HEADING_CARD_GAP: f32 = 7.0;
 const PROJECT_FIELDS_TOP_SPACE: f32 = 26.0;
+const REVISION_CHECKBOX_GAP: f32 = 12.0;
+const SECTION_CARD_RADIUS: f32 = 8.0;
 const DEFAULT_ITEM_SPACING_Y: f32 = 8.0;
 const SECTION_MAIN_MIX: &str = "MAIN MIX";
 const SECTION_BUS_STEMS: &str = "BUS STEMS";
@@ -115,6 +123,8 @@ pub struct RefBenchApp {
     bounce_stage_manual: bool,
     update_rx: Option<Receiver<UpdateMsg>>,
     required_update: Option<RequiredUpdate>,
+    plan: Option<String>,
+    plan_rx: Option<Receiver<Option<String>>>,
 }
 
 impl RefBenchApp {
@@ -157,9 +167,41 @@ impl RefBenchApp {
             bounce_stage_manual: false,
             update_rx: None,
             required_update: None,
+            plan: None,
+            plan_rx: None,
         };
         app.start_update_check();
+        if signed_in {
+            app.start_plan_fetch();
+        }
         app
+    }
+
+    fn start_plan_fetch(&mut self) {
+        let (tx, rx) = mpsc::channel();
+        self.plan_rx = Some(rx);
+        thread::spawn(move || {
+            let plan = oauth::whoami().ok().as_ref().and_then(plan_from_auth_me);
+            let _ = tx.send(plan);
+        });
+    }
+
+    fn poll_plan(&mut self, ctx: &egui::Context) {
+        let Some(rx) = self.plan_rx.as_ref() else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(plan) => {
+                self.plan = plan;
+                self.plan_rx = None;
+                self.reset_locked_reference_track();
+                ctx.request_repaint();
+            }
+            Err(TryRecvError::Empty) => ctx.request_repaint(),
+            Err(TryRecvError::Disconnected) => {
+                self.plan_rx = None;
+            }
+        }
     }
 
     fn start_update_check(&mut self) {
@@ -292,9 +334,9 @@ impl RefBenchApp {
                                     .size(22.0),
                             );
                             ui.add_space(8.0);
-                            ui.label(format!(
-                                "RefBench {} → {}",
-                                CURRENT_VERSION, manifest.latest_version
+                            ui.label(update_version_label(
+                                CURRENT_VERSION,
+                                &manifest.latest_version,
                             ));
                             if !manifest.release_notes.is_empty() {
                                 ui.add_space(8.0);
@@ -320,12 +362,26 @@ impl RefBenchApp {
                                         "Open download page"
                                     };
                                 if ui
-                                    .add_enabled(!busy, egui::Button::new(update_label))
+                                    .add_enabled(
+                                        !busy,
+                                        egui::Button::new(
+                                            RichText::new(update_label)
+                                                .size(theme::BUTTON_FONT_SIZE),
+                                        ),
+                                    )
                                     .clicked()
                                 {
                                     self.start_self_update(ui.ctx());
                                 }
-                                if ui.add_enabled(!busy, egui::Button::new("Quit")).clicked() {
+                                if ui
+                                    .add_enabled(
+                                        !busy,
+                                        egui::Button::new(
+                                            RichText::new("Quit").size(theme::BUTTON_FONT_SIZE),
+                                        ),
+                                    )
+                                    .clicked()
+                                {
                                     std::process::exit(0);
                                 }
                             });
@@ -537,6 +593,8 @@ impl RefBenchApp {
                             self.sync_enabled = config::sync_analysis_enabled(&self.config);
                             self.save_local_copy = self.config.save_local_copy;
                             self.error = None;
+                            self.plan = None;
+                            self.start_plan_fetch();
                             self.load_collections(ctx);
                         }
                         Err(err) => {
@@ -733,6 +791,7 @@ impl eframe::App for RefBenchApp {
         self.poll_update(ctx);
         self.poll_worker(ctx);
         self.poll_catalog(ctx);
+        self.poll_plan(ctx);
         if self.signed_in()
             && self.collections.is_empty()
             && !self.collections_loading
@@ -828,16 +887,21 @@ impl RefBenchApp {
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if self.signed_in() {
-                    if ui.button("Sign Out").clicked() {
+                    if sign_out_chip(ui).clicked() {
                         match oauth::logout() {
                             Ok(config) => {
                                 self.config = config;
                                 self.login = sign_out();
                                 self.sync_enabled = false;
+                                self.plan = None;
+                                self.plan_rx = None;
                                 self.clear_reference_catalog();
                             }
                             Err(err) => self.error = Some(err),
                         }
+                    }
+                    if let Some(plan) = self.plan.as_deref() {
+                        plan_chip(ui, plan_label(Some(plan)));
                     }
                 } else if matches!(self.login, LoginState::Waiting) {
                     if ui.button("Cancel").clicked() {
@@ -850,36 +914,43 @@ impl RefBenchApp {
                     self.start_login(ctx);
                 }
                 ui.label(
-                    RichText::new(config::status_line(&self.config))
-                        .color(if self.signed_in() {
-                            theme::OK
-                        } else {
-                            theme::MUTED
-                        })
-                        .size(DETAIL_FONT_SIZE),
+                    RichText::new(account_header_label(
+                        self.config.email.as_deref(),
+                        config::logged_in(&self.config),
+                        config::has_api_key(&self.config),
+                    ))
+                    .color(if self.signed_in() {
+                        theme::OK
+                    } else {
+                        theme::MUTED
+                    })
+                    .size(DETAIL_FONT_SIZE),
                 );
             });
         });
-        ui.label(
-            RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
-                .color(theme::MUTED)
-                .size(DETAIL_FONT_SIZE),
-        );
-        ui.label(
-            RichText::new(PRIVACY_NOTE)
-                .color(theme::MUTED)
-                .size(DETAIL_FONT_SIZE),
-        );
-        ui.label(
-            RichText::new(LOGIN_PERSIST_NOTE_LEAD)
-                .color(theme::MUTED)
-                .size(DETAIL_FONT_SIZE),
-        );
-        ui.label(
-            RichText::new(LOGIN_PERSIST_NOTE_TAIL)
-                .color(theme::MUTED)
-                .size(DETAIL_FONT_SIZE),
-        );
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = HEADER_INTRO_SPACING_Y;
+            ui.label(
+                RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
+                    .color(theme::MUTED)
+                    .size(DETAIL_FONT_SIZE),
+            );
+            ui.label(
+                RichText::new(PRIVACY_NOTE)
+                    .color(theme::MUTED)
+                    .size(DETAIL_FONT_SIZE),
+            );
+            ui.label(
+                RichText::new(LOGIN_PERSIST_NOTE_LEAD)
+                    .color(theme::MUTED)
+                    .size(DETAIL_FONT_SIZE),
+            );
+            ui.label(
+                RichText::new(LOGIN_PERSIST_NOTE_TAIL)
+                    .color(theme::MUTED)
+                    .size(DETAIL_FONT_SIZE),
+            );
+        });
         if matches!(self.login, LoginState::Waiting) {
             ui.label(
                 RichText::new("Waiting for browser sign-in… complete login in the opened window.")
@@ -1047,13 +1118,30 @@ impl RefBenchApp {
         }
     }
 
+    fn reference_track_locked(&self) -> bool {
+        self.signed_in() && !reference_track_unlocked(self.plan.as_deref())
+    }
+
+    fn reset_locked_reference_track(&mut self) {
+        if self.reference_track_locked() && self.reference_mode == ReferenceMode::Track {
+            self.reference_mode = ReferenceMode::Agent;
+            self.selected_track = None;
+        }
+    }
+
     fn reference_target_section(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        self.reset_locked_reference_track();
         section_heading(ui, SECTION_REFERENCE_TARGET);
         section_card(ui, |ui| {
             ui.horizontal(|ui| {
-                self.reference_mode_pill(ui, ReferenceMode::Agent, "Let my agent pick");
-                self.reference_mode_pill(ui, ReferenceMode::Bundle, "Reference Bundle");
-                self.reference_mode_pill(ui, ReferenceMode::Track, "Reference Track");
+                self.reference_mode_pill(ui, ReferenceMode::Agent, "Let my agent pick", true);
+                self.reference_mode_pill(ui, ReferenceMode::Bundle, "Reference Bundle", true);
+                self.reference_mode_pill(
+                    ui,
+                    ReferenceMode::Track,
+                    "Reference Track",
+                    !self.reference_track_locked(),
+                );
             });
             if !self.signed_in() {
                 ui.label(
@@ -1079,14 +1167,22 @@ impl RefBenchApp {
         });
     }
 
-    fn reference_mode_pill(&mut self, ui: &mut egui::Ui, mode: ReferenceMode, label: &str) {
-        let selected = self.reference_mode == mode;
+    fn reference_mode_pill(
+        &mut self,
+        ui: &mut egui::Ui,
+        mode: ReferenceMode,
+        label: &str,
+        enabled: bool,
+    ) {
+        let selected = self.reference_mode == mode && enabled;
         let text = RichText::new(label)
             .size(DETAIL_FONT_SIZE)
             .color(if selected {
                 Color32::from_rgb(0x14, 0x10, 0x0A)
-            } else {
+            } else if enabled {
                 theme::TEXT
+            } else {
+                theme::MUTED
             });
         let button = egui::Button::new(text)
             .fill(if selected { theme::AMBER } else { theme::ELEV })
@@ -1098,7 +1194,10 @@ impl RefBenchApp {
                     theme::BORDER
                 },
             ));
-        if ui.add(button).clicked() {
+        let response = ui.add_enabled(enabled, button);
+        if !enabled {
+            response.on_disabled_hover_text(REFERENCE_TRACK_LOCKED_HINT);
+        } else if response.clicked() {
             self.reference_mode = mode;
             if mode == ReferenceMode::Bundle
                 && self.signed_in()
@@ -1251,6 +1350,7 @@ impl RefBenchApp {
                     ui.end_row();
                 });
         });
+        ui.add_space(REVISION_CHECKBOX_GAP);
         let save_local = ui.checkbox(
             &mut self.save_local_copy,
             RichText::new("Save local copy of analytics next to audio files")
@@ -1292,16 +1392,19 @@ impl RefBenchApp {
         } else {
             "Analyze Locally"
         };
-        let button =
-            egui::Button::new(RichText::new(label).color(Color32::from_rgb(0x14, 0x10, 0x0A)))
-                .fill(theme::AMBER);
+        let button = egui::Button::new(
+            RichText::new(label)
+                .color(Color32::from_rgb(0x14, 0x10, 0x0A))
+                .size(theme::BUTTON_FONT_SIZE),
+        )
+        .fill(theme::AMBER);
         if ui.add_enabled(enabled, button).clicked() {
             self.start_analyze(ctx);
         }
         if !has_destination {
             ui.label(
                 RichText::new(NO_OUTPUT_DESTINATION_HINT)
-                    .color(theme::MUTED)
+                    .color(theme::CRITICAL)
                     .size(DETAIL_FONT_SIZE),
             );
         }
@@ -1461,6 +1564,50 @@ fn muted_hint(text: &'static str) -> RichText {
     RichText::new(text).color(theme::MUTED)
 }
 
+fn plan_chip(ui: &mut egui::Ui, label: &str) {
+    egui::Frame::none()
+        .fill(Color32::from_rgba_unmultiplied(0xD4, 0xA0, 0x5A, 26))
+        .stroke(egui::Stroke::new(
+            1.0,
+            Color32::from_rgba_unmultiplied(0xD4, 0xA0, 0x5A, 115),
+        ))
+        .rounding(egui::Rounding::same(theme::CHIP_CORNER_RADIUS))
+        .inner_margin(egui::Margin::symmetric(8.0, 2.0))
+        .show(ui, |ui| {
+            ui.label(RichText::new(label).color(theme::AMBER).size(12.0).strong());
+        });
+}
+
+fn sign_out_chip(ui: &mut egui::Ui) -> egui::Response {
+    ui.scope(|ui| {
+        let visuals = ui.visuals_mut();
+        let chip_rounding = egui::Rounding::same(theme::CHIP_CORNER_RADIUS);
+        visuals.widgets.inactive.bg_fill = Color32::from_rgba_unmultiplied(0x38, 0xBD, 0xF8, 31);
+        visuals.widgets.inactive.weak_bg_fill = visuals.widgets.inactive.bg_fill;
+        visuals.widgets.inactive.bg_stroke =
+            egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, 107));
+        visuals.widgets.inactive.rounding = chip_rounding;
+        visuals.widgets.hovered.bg_fill = Color32::from_rgba_unmultiplied(0x38, 0xBD, 0xF8, 56);
+        visuals.widgets.hovered.weak_bg_fill = visuals.widgets.hovered.bg_fill;
+        visuals.widgets.hovered.bg_stroke =
+            egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(0x7D, 0xD3, 0xFC, 180));
+        visuals.widgets.hovered.rounding = chip_rounding;
+        visuals.widgets.active.bg_fill = Color32::from_rgba_unmultiplied(0x38, 0xBD, 0xF8, 80);
+        visuals.widgets.active.weak_bg_fill = visuals.widgets.active.bg_fill;
+        visuals.widgets.active.bg_stroke = visuals.widgets.hovered.bg_stroke;
+        visuals.widgets.active.rounding = chip_rounding;
+        ui.add(
+            egui::Button::new(
+                RichText::new("Sign Out")
+                    .color(theme::CYAN)
+                    .size(theme::BUTTON_FONT_SIZE),
+            )
+            .rounding(egui::Rounding::same(theme::CHIP_CORNER_RADIUS)),
+        )
+    })
+    .inner
+}
+
 fn section_column_width(ui: &egui::Ui) -> f32 {
     ui.available_width().min(SECTION_CARD_WIDTH)
 }
@@ -1496,6 +1643,7 @@ fn section_card(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
         egui::Frame::none()
             .fill(theme::PANEL)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
+            .rounding(egui::Rounding::same(SECTION_CARD_RADIUS))
             .inner_margin(10.0)
             .show(ui, |ui| {
                 // Frame paints from content min_rect, so expand to the column width

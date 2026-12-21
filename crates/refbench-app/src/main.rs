@@ -8,8 +8,8 @@ use eframe::egui;
 
 fn main() -> eframe::Result<()> {
     let mut viewport = egui::ViewportBuilder::default()
-        .with_inner_size([760.0, 760.0])
-        .with_min_inner_size([620.0, 620.0])
+        .with_inner_size(refbench_app::DEFAULT_INNER_SIZE)
+        .with_min_inner_size(refbench_app::MIN_INNER_SIZE)
         .with_title("RefBench")
         .with_drag_and_drop(true);
     match refbench_app::decode_app_icon() {
