@@ -27,6 +27,8 @@ pub struct AnalyzeJobRequest {
     pub save_local: bool,
     /// Bounce stage sent on sync: `mix` or `master`. CLI jobs may leave this unset.
     pub stage: Option<String>,
+    /// DSP detail for the Main Mix and any Bus Stems. GUI jobs set this from the signed-in plan.
+    pub detail: Detail,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -157,7 +159,7 @@ pub fn run_analyze_job(
     let aac_check = config::load().aac_check;
     let mut document = analyze_file_with_options(
         &request.mix,
-        Detail::Compact,
+        request.detail,
         None,
         None,
         AnalyzeOptions { aac_check },
@@ -332,7 +334,7 @@ fn measure_stem_payloads(
             total,
             name,
         });
-        let vector = analyze_file_with_mask(path, Detail::Compact, Some(gain), Some(&mask))
+        let vector = analyze_file_with_mask(path, request.detail, Some(gain), Some(&mask))
             .map_err(|err| err.to_string())?;
         stem_payloads.push(stem_entry(path, &vector));
     }
@@ -349,7 +351,7 @@ fn file_label(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use serde_json::{json, Value};
 
     #[test]
     fn progress_status_lines_match_gui_copy() {
@@ -437,6 +439,7 @@ mod tests {
             reference_target: ReferenceTarget::none(),
             save_local: false,
             stage: None,
+            detail: Detail::Compact,
         };
         let outcome = run_analyze_job(&request, |_| {}).expect("analyze");
         match outcome {
@@ -465,6 +468,7 @@ mod tests {
             reference_target: ReferenceTarget::none(),
             save_local: true,
             stage: None,
+            detail: Detail::Compact,
         };
         let outcome = run_analyze_job(&request, |_| {}).expect("analyze");
         match outcome {
@@ -476,5 +480,82 @@ mod tests {
             other => panic!("expected complete, got {other:?}"),
         }
         let _ = std::fs::remove_dir_all(mix.parent().unwrap());
+    }
+
+    fn analyze_request(mix: PathBuf, stems: Vec<PathBuf>, detail: Detail) -> AnalyzeJobRequest {
+        AnalyzeJobRequest {
+            mix,
+            stems,
+            project_title: Some("Night Bus".into()),
+            label: Some("v1".into()),
+            sync: false,
+            allow_warn_mismatch: true,
+            reference_target: ReferenceTarget::none(),
+            save_local: true,
+            stage: None,
+            detail,
+        }
+    }
+
+    fn assert_document_detail(document: &Value, detail: Detail) {
+        assert_eq!(document["detail"].as_str(), Some(detail.as_str()));
+        match detail {
+            Detail::Compact => {
+                assert!(
+                    document.get("fine").is_none(),
+                    "compact documents omit the fine block"
+                );
+            }
+            Detail::Fine => {
+                assert!(
+                    document["fine"]["twelfth_octave_db"]
+                        .as_array()
+                        .is_some_and(|bands| !bands.is_empty()),
+                    "fine documents include twelfth-octave bands"
+                );
+            }
+        }
+        let encoded = document.to_string();
+        assert!(!encoded.contains("\"pcm\""));
+        assert!(!encoded.contains("phase_spectrum"));
+    }
+
+    #[test]
+    fn run_analyze_job_honors_compact_and_fine_on_mix_and_stems() {
+        for detail in [Detail::Compact, Detail::Fine] {
+            let mix = temp_mix_path(&format!("detail-{}", detail.as_str()));
+            write_tone_wav(&mix);
+            let stem = mix.with_file_name("drums.wav");
+            write_tone_wav(&stem);
+            let request = analyze_request(mix.clone(), vec![stem.clone()], detail);
+            let outcome = run_analyze_job(&request, |_| {}).expect("analyze");
+            match outcome {
+                AnalyzeJobOutcome::Complete(done) => {
+                    assert_document_detail(&done.document, detail);
+                    let written = done.written.expect("local reports");
+                    let mix_json: Value =
+                        serde_json::from_str(&std::fs::read_to_string(&written.json_path).unwrap())
+                            .unwrap();
+                    assert_document_detail(&mix_json, detail);
+                    let mix_text = std::fs::read_to_string(&written.text_path).unwrap();
+                    assert!(mix_text.contains(&format!("detail: {}\n", detail.as_str())));
+                    let stem_json_path = stem.with_file_name("drums.refbench.json");
+                    let stem_json: Value =
+                        serde_json::from_str(&std::fs::read_to_string(&stem_json_path).unwrap())
+                            .unwrap();
+                    assert_document_detail(&stem_json, detail);
+                    let encoded = serde_json::to_vec(&done.document).unwrap();
+                    assert!(
+                        encoded.len() < 256 * 1024,
+                        "{} mix vector was {} bytes",
+                        detail.as_str(),
+                        encoded.len()
+                    );
+                    assert!(!String::from_utf8_lossy(&encoded).contains(mix.to_str().unwrap()));
+                }
+                other => panic!("expected complete for {}, got {other:?}", detail.as_str()),
+            }
+            let _ = std::fs::remove_dir_all(mix.parent().unwrap());
+        }
     }
 }

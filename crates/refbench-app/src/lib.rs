@@ -13,7 +13,7 @@ pub mod theme;
 pub mod update;
 
 pub use account::{
-    account_header_label, plan_from_auth_me, plan_label, reference_track_unlocked,
+    account_header_label, detail_for_plan, plan_from_auth_me, plan_label, reference_track_unlocked,
     REFERENCE_TRACK_LOCKED_HINT,
 };
 

@@ -1,5 +1,6 @@
 //! Signed-in header labels and plan-chip copy matching the RefBench website.
 
+use refbench_dsp::Detail;
 use serde_json::Value;
 
 /// Website `planLabel()` mapping used by the account bar chips.
@@ -29,6 +30,15 @@ pub fn reference_track_unlocked(plan: Option<&str>) -> bool {
 }
 
 pub const REFERENCE_TRACK_LOCKED_HINT: &str = "Core or Pro Plan required";
+
+/// Local DSP detail for a signed-in plan. Free, signed-out, and unknown plans stay Compact.
+pub fn detail_for_plan(plan: Option<&str>) -> Detail {
+    if reference_track_unlocked(plan) {
+        Detail::Fine
+    } else {
+        Detail::Compact
+    }
+}
 
 pub fn plan_from_auth_me(value: &Value) -> Option<String> {
     for key in ["plan", "tier"] {
@@ -114,5 +124,19 @@ mod tests {
         assert!(reference_track_unlocked(Some("commercial")));
         assert!(reference_track_unlocked(Some("CORE")));
         assert_eq!(REFERENCE_TRACK_LOCKED_HINT, "Core or Pro Plan required");
+    }
+
+    #[test]
+    fn detail_for_plan_maps_paid_plans_to_fine() {
+        assert_eq!(detail_for_plan(Some("free")), Detail::Compact);
+        assert_eq!(detail_for_plan(None), Detail::Compact);
+        assert_eq!(detail_for_plan(Some("")), Detail::Compact);
+        assert_eq!(detail_for_plan(Some("unknown")), Detail::Compact);
+        assert_eq!(detail_for_plan(Some("core")), Detail::Fine);
+        assert_eq!(detail_for_plan(Some("pro")), Detail::Fine);
+        assert_eq!(detail_for_plan(Some("commercial")), Detail::Fine);
+        assert_eq!(detail_for_plan(Some("CORE")), Detail::Fine);
+        assert_eq!(detail_for_plan(Some("Pro")), Detail::Fine);
+        assert_eq!(detail_for_plan(Some("COMMERCIAL")), Detail::Fine);
     }
 }

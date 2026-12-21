@@ -488,6 +488,19 @@ mod tests {
         })
     }
 
+    fn fine_vector() -> Value {
+        let mut vector = compact_vector();
+        vector["detail"] = json!("fine");
+        vector["fine"] = json!({
+            "level_reference": "after -14 LUFS normalization and 48000 Hz resampling",
+            "twelfth_octave_hz": [20.0, 21.2],
+            "twelfth_octave_db": [-30.1, -29.4],
+            "time_window_s": 3.0,
+            "time_hop_s": 1.5
+        });
+        vector
+    }
+
     #[test]
     fn sync_payload_uses_basename_and_contains_no_audio_bytes() {
         let source = Path::new("/Users/mixer/My Mixes/night-bus-final.wav");
@@ -559,6 +572,7 @@ mod tests {
             oauth_client_id: None,
             oauth_redirect_uri: None,
             email: Some("mixer@example.com".into()),
+            plan: None,
             auto_sync: None,
             aac_check: false,
             save_local_copy: true,
@@ -671,5 +685,52 @@ mod tests {
             Some("master"),
         );
         assert_eq!(master["stage"], "master");
+    }
+
+    #[test]
+    fn fine_sync_payload_uses_basename_and_contains_no_audio_bytes() {
+        let source = Path::new("/Users/mixer/My Mixes/night-bus-final.wav");
+        let vector = fine_vector();
+        let stem = json!({
+            "name": "Drums",
+            "role": "drums",
+            "vector": fine_vector(),
+        });
+        let payload = build_sync_payload(
+            source,
+            &vector,
+            Some("Night Bus"),
+            Some("print"),
+            Some(&[stem]),
+            None,
+        );
+        let encoded = serde_json::to_vec(&payload).unwrap();
+        assert_eq!(payload["source_filename"], "night-bus-final.wav");
+        assert_eq!(payload["vector"]["detail"], "fine");
+        assert_eq!(payload["bus_stems"][0]["vector"]["detail"], "fine");
+        assert!(payload.get("audio").is_none());
+        assert!(payload.get("pcm").is_none());
+        assert!(!payload_has_audio_bytes(&payload));
+        assert!(!encoded.windows(4).any(|window| window == b"RIFF"));
+        assert!(!String::from_utf8_lossy(&encoded).contains("/Users/mixer"));
+        assert!(
+            encoded.len() < 256 * 1024,
+            "fine payload was {} bytes",
+            encoded.len()
+        );
+        let compact = serde_json::to_vec(&build_sync_payload(
+            source,
+            &compact_vector(),
+            Some("Night Bus"),
+            Some("print"),
+            None,
+            None,
+        ))
+        .unwrap();
+        assert!(
+            compact.len() < 8_192,
+            "compact payload was {} bytes",
+            compact.len()
+        );
     }
 }

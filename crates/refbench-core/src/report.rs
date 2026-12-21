@@ -377,6 +377,49 @@ mod tests {
         }
     }
 
+    #[test]
+    fn text_report_records_fine_detail_without_audio_fields() {
+        let document = json!({
+            "dsp_version": "1.0.0",
+            "detail": "fine",
+            "loudness": {
+                "integrated_lufs": -14.0,
+                "lra_lu": 6.5,
+                "true_peak_dbtp": -1.0,
+                "plr_db": 13.0,
+                "crest_factor_db": 12.0
+            },
+            "spectrum": {
+                "spectral_tilt_db_per_oct": -3.2,
+                "sub_slope_db_per_oct": 1.5,
+                "octave_summary_db": {
+                    "sub_20_60": -20.0,
+                    "low_60_150": -18.0,
+                    "low_mid_150_500": -16.0,
+                    "mid_500_2000": -14.0,
+                    "presence_2000_6000": -17.0,
+                    "air_6000_20000": -22.0
+                }
+            },
+            "stereo": {
+                "full_band_phase_correlation": 0.8,
+                "low_end_phase_correlation_lt_120hz": 0.95,
+                "sibilance_side_5_7k": {
+                    "sustained_side_db": -28.0,
+                    "side_max_30ms_db": -20.0,
+                    "side_minus_mid_db": -1.0
+                }
+            },
+            "fine": {
+                "twelfth_octave_db": [-20.0, -19.5]
+            }
+        });
+        let text = writeup(Path::new("mixes/bounce.wav"), &document);
+        assert!(text.contains("\ndetail: fine\n"));
+        assert!(!text.contains("pcm"));
+        assert!(!text.contains("twelfth_octave_db"));
+    }
+
     fn is_local_stamp(stamp: &str) -> bool {
         let bytes = stamp.as_bytes();
         if bytes.len() != "2026-12-18 19:32:05 +00:00".len() {

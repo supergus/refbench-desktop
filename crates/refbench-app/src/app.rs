@@ -9,7 +9,7 @@ use std::thread;
 
 use eframe::egui::{self, Color32, RichText, Sense};
 use refbench_app::account::{
-    account_header_label, plan_from_auth_me, plan_label, reference_track_unlocked,
+    account_header_label, detail_for_plan, plan_from_auth_me, plan_label, reference_track_unlocked,
     REFERENCE_TRACK_LOCKED_HINT,
 };
 use refbench_app::bounce_stage::{infer_bounce_stage_from_path, BounceStage};
@@ -64,6 +64,11 @@ enum WorkerMsg {
     AnalyzeDone(Result<AnalyzeJobOutcome, String>),
     FinishDone(Result<refbench_core::AnalyzeJobResult, String>),
     LoginDone(Result<Config, String>),
+}
+
+enum PlanFetch {
+    Resolved(Option<String>),
+    Failed,
 }
 
 enum CatalogMsg {
@@ -124,13 +129,14 @@ pub struct RefBenchApp {
     update_rx: Option<Receiver<UpdateMsg>>,
     required_update: Option<RequiredUpdate>,
     plan: Option<String>,
-    plan_rx: Option<Receiver<Option<String>>>,
+    plan_rx: Option<Receiver<PlanFetch>>,
 }
 
 impl RefBenchApp {
     pub fn new() -> Self {
         let config = config::load();
         let signed_in = config::signed_in(&config);
+        let cached_plan = if signed_in { config.plan.clone() } else { None };
         let mut app = Self {
             login: if signed_in {
                 LoginState::SignedIn {
@@ -167,7 +173,7 @@ impl RefBenchApp {
             bounce_stage_manual: false,
             update_rx: None,
             required_update: None,
-            plan: None,
+            plan: cached_plan,
             plan_rx: None,
         };
         app.start_update_check();
@@ -181,8 +187,11 @@ impl RefBenchApp {
         let (tx, rx) = mpsc::channel();
         self.plan_rx = Some(rx);
         thread::spawn(move || {
-            let plan = oauth::whoami().ok().as_ref().and_then(plan_from_auth_me);
-            let _ = tx.send(plan);
+            let fetched = match oauth::whoami() {
+                Ok(me) => PlanFetch::Resolved(plan_from_auth_me(&me)),
+                Err(_) => PlanFetch::Failed,
+            };
+            let _ = tx.send(fetched);
         });
     }
 
@@ -191,11 +200,17 @@ impl RefBenchApp {
             return;
         };
         match rx.try_recv() {
-            Ok(plan) => {
+            Ok(PlanFetch::Resolved(plan)) => {
                 self.plan = plan;
+                if let Ok(config) = config::save_plan(self.plan.as_deref()) {
+                    self.config = config;
+                }
                 self.plan_rx = None;
                 self.reset_locked_reference_track();
                 ctx.request_repaint();
+            }
+            Ok(PlanFetch::Failed) => {
+                self.plan_rx = None;
             }
             Err(TryRecvError::Empty) => ctx.request_repaint(),
             Err(TryRecvError::Disconnected) => {
@@ -593,7 +608,7 @@ impl RefBenchApp {
                             self.sync_enabled = config::sync_analysis_enabled(&self.config);
                             self.save_local_copy = self.config.save_local_copy;
                             self.error = None;
-                            self.plan = None;
+                            self.plan = self.config.plan.clone();
                             self.start_plan_fetch();
                             self.load_collections(ctx);
                         }
@@ -727,6 +742,11 @@ impl RefBenchApp {
             reference_target: self.reference_target(),
             save_local: self.save_local_copy,
             stage: Some(self.bounce_stage.as_str().to_string()),
+            detail: if self.signed_in() {
+                detail_for_plan(self.plan.as_deref())
+            } else {
+                detail_for_plan(None)
+            },
         };
         self.pending = None;
         self.analyze = start_analyze();
