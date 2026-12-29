@@ -42,6 +42,10 @@ pub struct Decoded {
     pub format: String,
     pub codec: String,
     pub lossy: bool,
+    /// Container bit depth when the decoder knows it. `None` means infer later.
+    pub bits_per_sample: Option<u16>,
+    /// True when the source samples were IEEE float rather than integer PCM.
+    pub float_samples: bool,
 }
 
 /// Decode a local audio file. Alias kept for callers that look for `read_audio`.
@@ -433,6 +437,20 @@ fn read_with_symphonia(
     })?;
     let codec = codec_name(track.codec_params.codec);
     let lossy = codec_is_lossy(track.codec_params.codec, format_label);
+    let bits_per_sample = track
+        .codec_params
+        .bits_per_sample
+        .map(|bits| bits as u16)
+        .filter(|bits| *bits > 0);
+    let float_samples = lossy
+        || bits_per_sample.is_none()
+        || matches!(
+            track.codec_params.codec,
+            symphonia::core::codecs::CODEC_TYPE_PCM_F32LE
+                | symphonia::core::codecs::CODEC_TYPE_PCM_F32BE
+                | symphonia::core::codecs::CODEC_TYPE_PCM_F64LE
+                | symphonia::core::codecs::CODEC_TYPE_PCM_F64BE
+        );
     let track_id = track.id;
     // MP4/AAC often omits codec_params.channels. The decoded buffer is the
     // source of truth; a header count is kept only when it matches that.
@@ -510,6 +528,8 @@ fn read_with_symphonia(
         format: format_label,
         codec,
         lossy,
+        bits_per_sample,
+        float_samples,
     })
 }
 
@@ -520,6 +540,8 @@ struct Raw {
     format: &'static str,
     codec: String,
     lossy: bool,
+    bits_per_sample: Option<u16>,
+    float_samples: bool,
 }
 
 fn deinterleave(raw: Raw) -> Result<Decoded, DspError> {
@@ -553,6 +575,8 @@ fn deinterleave(raw: Raw) -> Result<Decoded, DspError> {
         format: raw.format.to_string(),
         codec: raw.codec,
         lossy: raw.lossy,
+        bits_per_sample: raw.bits_per_sample,
+        float_samples: raw.float_samples,
     })
 }
 
@@ -562,6 +586,7 @@ fn read_wav(path: &Path) -> Result<Decoded, DspError> {
     let channels = spec.channels as usize;
     let sample_rate = spec.sample_rate;
     let mut interleaved = Vec::new();
+    let float_samples = matches!(spec.sample_format, hound::SampleFormat::Float);
     match spec.sample_format {
         hound::SampleFormat::Int => {
             let div = 2f64.powi(i32::from(spec.bits_per_sample) - 1);
@@ -584,6 +609,8 @@ fn read_wav(path: &Path) -> Result<Decoded, DspError> {
         format: "wav",
         codec: "pcm".into(),
         lossy: false,
+        bits_per_sample: Some(spec.bits_per_sample),
+        float_samples,
     })
 }
 
@@ -605,6 +632,8 @@ fn read_flac(path: &Path) -> Result<Decoded, DspError> {
         format: "flac",
         codec: "flac".into(),
         lossy: false,
+        bits_per_sample: Some(info.bits_per_sample as u16),
+        float_samples: false,
     })
 }
 
@@ -701,6 +730,8 @@ fn read_aiff(data: &[u8]) -> Result<Decoded, DspError> {
         format: "aiff",
         codec: "pcm".into(),
         lossy: false,
+        bits_per_sample: Some(bits as u16),
+        float_samples: float,
     })
 }
 

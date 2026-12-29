@@ -185,6 +185,9 @@ pub struct Loudness {
     /// `true_peak_dbtp - sample_peak_dbfs`. Positive values are inter-sample overshoot.
     #[serde(default)]
     pub isp_overshoot_db: JsonF64,
+    /// Flat-topped sample runs. Optional on older stored vectors.
+    #[serde(default)]
+    pub flat_top: Option<FlatTop>,
     /// Typical non-silent body (verse) loudness outside the peak window.
     #[serde(default)]
     pub body_window: Option<BodyWindow>,
@@ -200,6 +203,54 @@ pub struct Loudness {
     /// `aac_true_peak_dbtp - true_peak_dbtp`. Null unless the AAC check ran.
     #[serde(default)]
     pub aac_overshoot_db: JsonF64,
+}
+
+/// Clipped or hard-limited plateaus on the original-rate waveform.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct FlatTop {
+    #[serde(default)]
+    pub run_count: Option<u64>,
+    #[serde(default)]
+    pub runs_per_minute: JsonF64,
+    #[serde(default)]
+    pub longest_run_samples: Option<u64>,
+    #[serde(default)]
+    pub longest_run_ms: JsonF64,
+    #[serde(default)]
+    pub levels_dbfs: Option<FlatTopLevels>,
+    #[serde(default)]
+    pub worst_runs: Option<Vec<FlatTopRun>>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct FlatTopLevels {
+    #[serde(default)]
+    pub min: JsonF64,
+    #[serde(default)]
+    pub median: JsonF64,
+    #[serde(default)]
+    pub max: JsonF64,
+    /// Up to eight 0.1 dB plateau levels, ranked by how many runs sit there.
+    #[serde(default)]
+    pub distinct: Option<Vec<f64>>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct FlatTopRun {
+    #[serde(default)]
+    pub time_s: JsonF64,
+    #[serde(default)]
+    pub level_dbfs: JsonF64,
+    #[serde(default)]
+    pub length_samples: Option<u64>,
+    #[serde(default)]
+    pub length_ms: JsonF64,
+    /// `"L"` or `"R"`.
+    #[serde(default)]
+    pub channel: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
@@ -432,6 +483,7 @@ pub fn track_vector_schema(fragments: &BTreeMap<String, Value>) -> Value {
         "near_ceiling_0_1db_pct",
         "near_ceiling_0_1db_per_minute",
         "isp_overshoot_db",
+        "flat_top",
         "third_octave_p95_db",
         "third_octave_max_db",
         "third_octave_prominence_db",
@@ -472,6 +524,9 @@ pub fn track_vector_schema(fragments: &BTreeMap<String, Value>) -> Value {
         "/$defs/BodyWindow",
         "/$defs/SectionContrast",
         "/$defs/BandCrestDb",
+        "/$defs/FlatTop",
+        "/$defs/FlatTopLevels",
+        "/$defs/FlatTopRun",
     ] {
         if let Some(node) = schema.pointer_mut(pointer) {
             strip_required(node, OPTIONAL_FIELDS);

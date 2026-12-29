@@ -10,6 +10,7 @@
 mod aac;
 mod analyze;
 mod audio;
+mod clip_runs;
 mod bands;
 mod biquad;
 mod context;

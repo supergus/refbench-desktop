@@ -679,6 +679,143 @@
             "null"
           ]
         },
+        "flat_top": {
+          "additionalProperties": false,
+          "default": null,
+          "description": "Flat-topped sample runs. Optional on older stored vectors.",
+          "properties": {
+            "levels_dbfs": {
+              "additionalProperties": false,
+              "default": null,
+              "properties": {
+                "distinct": {
+                  "default": null,
+                  "description": "Up to eight 0.1 dB plateau levels, ranked by how many runs sit there.",
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
+                "max": {
+                  "default": null,
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "median": {
+                  "default": null,
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "min": {
+                  "default": null,
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "longest_run_ms": {
+              "default": null,
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "longest_run_samples": {
+              "default": null,
+              "format": "uint64",
+              "minimum": 0.0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "run_count": {
+              "default": null,
+              "format": "uint64",
+              "minimum": 0.0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "runs_per_minute": {
+              "default": null,
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "worst_runs": {
+              "default": null,
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "channel": {
+                    "default": null,
+                    "description": "`\"L\"` or `\"R\"`.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "length_ms": {
+                    "default": null,
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "length_samples": {
+                    "default": null,
+                    "format": "uint64",
+                    "minimum": 0.0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "level_dbfs": {
+                    "default": null,
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "time_s": {
+                    "default": null,
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  }
+                },
+                "type": "object"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "integrated_lufs": {
           "type": [
             "number",
