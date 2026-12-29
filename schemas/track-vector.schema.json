@@ -49,6 +49,15 @@
         "residual_side_ratio": {
           "type": "number"
         },
+        "coherence": {
+          "type": "number"
+        },
+        "band_energy_delta_db": {
+          "type": "number"
+        },
+        "band_residual_db": {
+          "type": "number"
+        },
         "missing_bands": {
           "type": "array",
           "items": {
