@@ -615,6 +615,13 @@ mod tests {
         assert!(instructions.contains("compare_revisions"));
         assert!(instructions.contains("stem_integrity"));
         assert!(instructions.contains("Bus Stem Analysis & Sum-Check Diagnostics"));
+        assert!(instructions.contains("gain_offset_db"));
+        assert!(instructions.contains("null_residual_db"));
+        assert!(instructions.contains("cloud_band_backup"));
+        assert!(instructions.contains("power_share_pct"));
+        assert!(instructions.contains("Non-deterministic sources"));
+        assert!(instructions.contains("won't raise a duplicate flag"));
+        assert!(instructions.contains("Fix the export first only when"));
         assert!(instructions.contains("DAW Screenshots & Timing / Bar Alignment"));
         assert!(instructions.contains("Arrangement vs. Mix Fixes (Bus Stems & DAW Timelines)"));
         assert!(instructions.contains("3+ harmonic buses crowding the same band"));
