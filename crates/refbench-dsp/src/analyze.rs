@@ -10,6 +10,7 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 use crate::audio::decode_file;
+use crate::clip_runs::{self, SourceQuant};
 use crate::bands::{
     integrate, log_slope, octave_summary_db, octave_summary_json, twelfth_octave_hz, OCTAVE_KEYS,
     THIRD_OCTAVE_HZ,
@@ -140,6 +141,7 @@ pub(crate) fn prepare_file(
             mono_promoted: decoded.mono_promoted,
             channels_truncated: decoded.channels_truncated,
             lossy: decoded.lossy,
+            quant: quant_from_decoded(decoded.bits_per_sample, decoded.float_samples),
         },
     )
 }
@@ -257,6 +259,7 @@ pub(crate) fn prepare_interleaved(
             mono_promoted: channels == 1,
             channels_truncated: channels > 2,
             lossy: false,
+            quant: None,
         },
     )
 }
@@ -354,6 +357,7 @@ pub(crate) fn prepare_stereo(
             mono_promoted: false,
             channels_truncated: false,
             lossy: false,
+            quant: None,
         },
     )
 }
@@ -373,6 +377,17 @@ struct Source {
     mono_promoted: bool,
     channels_truncated: bool,
     lossy: bool,
+    quant: Option<SourceQuant>,
+}
+
+fn quant_from_decoded(bits: Option<u16>, float_samples: bool) -> Option<SourceQuant> {
+    bits.map(|bits| {
+        if float_samples {
+            SourceQuant::float(bits)
+        } else {
+            SourceQuant::integer(bits)
+        }
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -425,6 +440,19 @@ fn report(
     let plr = finite_diff(true_peak_db, loud.integrated_lufs);
     let (pw_lufs, pw_crest, pw_plr) = peak_window(&loud, &left, &right, &env);
     let ceiling = near_ceiling_density(&left, &right, sample_peak, duration);
+    // Original-rate, ungained PCM. Gain and 48 kHz resampling would hide
+    // identical-sample plateaus, including clips later pulled down by a fader.
+    let quant = source
+        .quant
+        .unwrap_or_else(|| clip_runs::infer_quant(&left, &right));
+    let flat_top = clip_runs::measure(
+        &left,
+        &right,
+        sample_rate,
+        sample_peak,
+        quant,
+        source.mono_promoted,
+    );
     let isp_overshoot = finite_diff(true_peak_db, sample_peak_db);
     let lr_full = lr_balance_db(&left, &right);
     let aac = if options.aac_check && !digital_silence {
@@ -486,6 +514,10 @@ fn report(
     }
     if source.lossy {
         notes.push(crate::audio::LOSSY_FORMAT_WARNING.to_string());
+        notes.push(
+            "Flat-top run counts on lossy encodes can under-report clipping because decode does not preserve identical-sample plateaus."
+                .to_string(),
+        );
     }
     if digital_silence {
         notes.push("Digital silence: loudness and spectrum are not reported.".to_string());
@@ -642,6 +674,7 @@ fn report(
             "near_ceiling_0_1db_pct": json_num(ceiling.pct_0_1),
             "near_ceiling_0_1db_per_minute": json_num(ceiling.per_min_0_1),
             "isp_overshoot_db": json_num(isp_overshoot),
+            "flat_top": flat_top,
             "aac_true_peak_dbtp": json_num(aac.aac_true_peak_dbtp),
             "aac_overshoot_db": json_num(aac.aac_overshoot_db),
             "body_window": tier2::body_window_json(body_lufs),

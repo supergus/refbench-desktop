@@ -100,6 +100,14 @@ pub fn writeup(source: &Path, document: &Value) -> String {
     );
     line(&mut text, "LRA", num(loud, "lra_lu"), " LU");
     line(&mut text, "True peak", num(loud, "true_peak_dbtp"), " dBTP");
+    if let Some(flat) = loud.get("flat_top") {
+        if let Some(count) = flat.get("run_count").and_then(|value| value.as_u64()) {
+            text.push_str(&format!("  {:<16} {count} runs\n", "Flat-top runs"));
+        }
+        if let Some(longest) = num(flat, "longest_run_ms") {
+            line(&mut text, "Longest flat-top", Some(longest), " ms");
+        }
+    }
     if let Some(aac) = num(loud, "aac_true_peak_dbtp") {
         line(&mut text, "AAC-256 TP", Some(aac), " dBTP");
         if let Some(overshoot) = num(loud, "aac_overshoot_db") {

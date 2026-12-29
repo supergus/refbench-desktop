@@ -22,7 +22,7 @@ pub struct FileConfig {
     pub plan: Option<String>,
     pub auto_sync: Option<bool>,
     pub aac_check: Option<bool>,
-    /// GUI: write `.refbench.json` next to the audio. Omitted means true.
+    /// GUI: write `.refbench.json` next to the audio. Omitted means false.
     pub save_local_copy: Option<bool>,
     /// GUI: sync after analyze. Omitted means true after the first sign-in.
     pub sync_analysis: Option<bool>,
@@ -45,7 +45,7 @@ pub struct Config {
     pub auto_sync: Option<bool>,
     /// Opt-in local AAC-256 true-peak check. Default off when omitted.
     pub aac_check: bool,
-    /// Write local analytics next to the audio files. Default on when omitted.
+    /// Write local analytics next to the audio files. Default off when omitted.
     pub save_local_copy: bool,
     /// Saved GUI sync-checkbox preference. `None` means the key was omitted.
     pub sync_analysis: Option<bool>,
@@ -320,7 +320,7 @@ fn resolve(path: PathBuf, file: FileConfig) -> Config {
         plan: file.plan.filter(|value| !value.is_empty()),
         auto_sync: file.auto_sync,
         aac_check: file.aac_check.unwrap_or(false),
-        save_local_copy: file.save_local_copy.unwrap_or(true),
+        save_local_copy: file.save_local_copy.unwrap_or(false),
         sync_analysis: file.sync_analysis,
         path,
     }
@@ -533,7 +533,7 @@ mod tests {
             std::path::PathBuf::from("/tmp/refbench-config.toml"),
             parsed,
         );
-        assert!(resolved.save_local_copy);
+        assert!(!resolved.save_local_copy);
         assert!(super::sync_analysis_enabled(&resolved));
     }
 
@@ -566,5 +566,22 @@ mod tests {
         assert!(signed_out.save_local_copy);
         assert_eq!(signed_out.sync_analysis, Some(false));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fresh_config_defaults_save_local_copy_off_and_sync_on() {
+        let resolved = super::resolve(
+            std::path::PathBuf::from("/tmp/refbench-missing-config.toml"),
+            super::FileConfig::default(),
+        );
+        assert!(!resolved.save_local_copy);
+        assert!(super::sync_analysis_enabled(&resolved));
+        let explicit = parse_config("save_local_copy = true\nsync_analysis = false\n");
+        let saved = super::resolve(
+            std::path::PathBuf::from("/tmp/refbench-explicit-config.toml"),
+            explicit,
+        );
+        assert!(saved.save_local_copy);
+        assert!(!super::sync_analysis_enabled(&saved));
     }
 }

@@ -616,6 +616,15 @@ mod tests {
         assert!(instructions.contains("stem_integrity"));
         assert!(instructions.contains("Bus Stem Analysis & Sum-Check Diagnostics"));
         assert!(instructions.contains("DAW Screenshots & Timing / Bar Alignment"));
+        assert!(instructions.contains("Arrangement vs. Mix Fixes (Bus Stems & DAW Timelines)"));
+        assert!(instructions.contains("3+ harmonic buses crowding the same band"));
+        assert!(instructions.contains("Flat verse-to-chorus lift"));
+        assert!(instructions.contains("Empty frequency register"));
+        assert!(instructions.contains("Poor `low_end_recovery` across Bass + Kick + Keys/Synths"));
+        assert!(instructions.contains("Mid-channel crowding around the lead vocal"));
+        assert!(instructions.contains("zoomed-out screenshot of their DAW arrangement/timeline"));
+        assert!(instructions.contains("mix-stage edits"));
+        assert!(instructions.contains("tracking/production edits"));
         assert_eq!(instructions, INTERPRETER_INSTRUCTIONS);
     }
 
